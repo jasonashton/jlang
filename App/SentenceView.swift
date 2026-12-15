@@ -74,18 +74,6 @@ struct PaginatedReadingView: View {
                         .accessibilityHidden(isSentenceHidden)
                         .allowsHitTesting(!isSentenceHidden)
                         .accessibilityIdentifier(showsPage ? "currentPage" : "currentSentence")
-                        .overlay {
-                            if isSentenceHidden {
-                                Button(action: revealSentence) {
-                                    Rectangle().fill(.clear)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Reveal sentence")
-                                .accessibilityHint("Touch and hold to preview translations")
-                                .accessibilityIdentifier("revealSentence")
-                            }
-                        }
                         let viewportHeight = max(0, bodyGeometry.size.height - 32)
                         Group {
                             if showsPage {
@@ -110,6 +98,18 @@ struct PaginatedReadingView: View {
                         .frame(width: width)
                         .padding(.vertical, 16)
                         .frame(maxWidth: .infinity)
+                        .overlay {
+                            if isSentenceHidden {
+                                Button(action: revealSentence) {
+                                    Rectangle().fill(.clear)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Reveal sentence")
+                                .accessibilityHint("Touch and hold to preview translations")
+                                .accessibilityIdentifier("revealSentence")
+                            }
+                        }
                     }
                     .id(range.lowerBound)
                     .scrollBounceBehavior(.basedOnSize)
