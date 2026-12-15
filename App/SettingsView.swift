@@ -116,6 +116,7 @@ struct ReaderPreferences: DynamicProperty {
 }
 
 struct SettingsView: View {
+    @AppStorage("dailyNewReviewLimit") private var dailyNewReviewLimit = 5
     @Binding var appearance: AppAppearance
     let model: ReaderModel
 
@@ -172,6 +173,11 @@ struct SettingsView: View {
                     Text("Streak")
                 } footer: {
                     Text("Confirmed reading time counts toward your daily goal. Set a time after midnight to count late-night reading toward the previous day. Saved activity keeps its original dates.")
+                }
+                .listRowBackground(Paper.surface)
+
+                Section("Review") {
+                    Stepper("New cards per study day · \(dailyNewReviewLimit)", value: $dailyNewReviewLimit, in: 0...50)
                 }
                 .listRowBackground(Paper.surface)
 

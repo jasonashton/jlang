@@ -56,4 +56,31 @@ final class VocabularyReviewTests: XCTestCase {
         let word = try await reopened.wordCard(for: "zamek")
         XCTAssertTrue(word.meaning.isEmpty)
     }
+
+    func testQueueUsesOneBudgetPerStudyDayAndServesDueCardsFirst() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let store = LibraryStore(directory: folder, calendar: calendar)
+        let midnight = Date(timeIntervalSince1970: 1_800_057_600)
+        let cutoff = midnight + 3 * 3_600
+        try await store.setStudyDayEnd(try XCTUnwrap(StudyDayEnd(minutesAfterMidnight: 180)), on: midnight)
+        for word in ["zamek", "długopis", "rower"] {
+            try await store.saveWordCard(WordCard(status: .learning), for: word)
+        }
+        let ranked = ["zamek", "długopis", "rower"]
+        let first = try await store.nextReview(rankedWords: ranked, newLimit: 1, on: midnight - 60)
+        XCTAssertEqual(first?.id, "długopis")
+        let card = try XCTUnwrap(first?.card)
+        _ = try await store.gradeReview(card, .recalled, id: UUID(), on: midnight - 60, newLimit: 1)
+
+        let beforeDue = try await store.nextReview(rankedWords: ranked, newLimit: 1, on: midnight)
+        XCTAssertNil(beforeDue)
+        let due = try await store.nextReview(rankedWords: ranked, newLimit: 1, on: cutoff)
+        XCTAssertEqual(due?.id, "długopis")
+        _ = try await store.gradeReview(try XCTUnwrap(due?.card), .recalled, id: UUID(), on: cutoff, newLimit: 1)
+        let next = try await store.nextReview(rankedWords: ranked, newLimit: 1, on: cutoff)
+        XCTAssertEqual(next?.id, "rower")
+    }
 }

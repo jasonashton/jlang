@@ -129,8 +129,28 @@ final class ReaderModel {
         try await store.reviewCards(for: spelling)
     }
 
-    func gradeReview(_ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade, id: UUID) async throws -> VocabularyReviewCard {
-        try await store.gradeReview(card, grade, id: id)
+    func gradeReview(
+        _ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade, id: UUID, newLimit: Int? = nil
+    ) async throws -> VocabularyReviewCard {
+        try await store.gradeReview(card, grade, id: id, newLimit: newLimit)
+    }
+
+    func enrolledReviews() async throws -> [VocabularyReviewItem] {
+        try await store.enrolledReviews()
+    }
+
+    func rankedNewReviewWords() async throws -> [String] {
+        try await store.rankedNewReviewWords()
+    }
+
+    func nextReview(rankedWords: [String], newLimit: Int) async throws -> VocabularyReviewItem? {
+        try await store.nextReview(rankedWords: rankedWords, newLimit: newLimit)
+    }
+
+    func markReviewWordKnown(_ spelling: String) async throws {
+        var word = try await store.wordCard(for: spelling)
+        word.status = .learned
+        _ = try await store.saveVocabularyEntry(word, for: spelling)
     }
 
     func vocabularyFrequencies(for spellings: Set<String>) async throws -> [String: VocabularyFrequency] {
@@ -237,6 +257,7 @@ private struct ReaderRoot: View {
     @State private var showsImport = false
     @State private var showsStats = false
     @State private var showsVocabulary = false
+    @State private var showsReview = false
     @State private var showsSettings = false
     @State private var showsContents = false
     @State private var infoBook: LibraryBook?
@@ -293,6 +314,7 @@ private struct ReaderRoot: View {
                     showInfo: { infoBook = $0 },
                     showStats: { showsStats = true },
                     showVocabulary: { showsVocabulary = true },
+                    showReview: { showsReview = true },
                     showSettings: { showsSettings = true },
                     showImport: { showsImport = true }
                 )
@@ -321,6 +343,11 @@ private struct ReaderRoot: View {
             Task { await model.refreshStudyDisplay(isLibrary: true) }
         }) {
             VocabularyView(model: model)
+        }
+        .sheet(isPresented: $showsReview, onDismiss: {
+            Task { await model.refreshStudyDisplay(isLibrary: true) }
+        }) {
+            ReviewQueueView(model: model)
         }
         .sheet(isPresented: $showsSettings) {
             SettingsView(appearance: $appearance, model: model)

@@ -268,13 +268,19 @@ public actor LibraryStore {
         guard let vocabulary = try loadWordCards()[spelling]?.card, vocabulary.status != .ignored else { return [] }
         if let entry = history.entries[spelling] { return [entry.card(for: spelling)] }
         guard vocabulary.status == .learning else { return [] }
+        return newReviewCards(for: spelling, vocabulary: vocabulary, meanings: PolishDictionary.meanings(for: spelling))
+    }
+
+    private func newReviewCards(
+        for spelling: String, vocabulary: WordCard, meanings: [DictionaryMeaning]
+    ) -> [VocabularyReviewCard] {
         let customMeaning = vocabulary.meaning.trimmingCharacters(in: .whitespacesAndNewlines)
         if !customMeaning.isEmpty {
             return [.init(spelling: spelling, meaning: customMeaning, headword: nil, due: nil, lastEventID: nil)]
         }
 
         var choices: [VocabularyReviewCard] = []
-        for entry in PolishDictionary.meanings(for: spelling) where entry.allowsInlineGloss {
+        for entry in meanings where entry.allowsInlineGloss {
             for gloss in entry.gloss.split(whereSeparator: \.isNewline) {
                 let meaning = gloss.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !meaning.isEmpty, !meaning.hasPrefix("synonym of "), !meaning.hasPrefix("alternative form of ") else {
@@ -288,8 +294,66 @@ public actor LibraryStore {
         return choices
     }
 
+    public func enrolledReviews() throws -> [VocabularyReviewItem] {
+        let words = try loadWordCards()
+        return try loadReviewHistory().entries.compactMap { spelling, entry in
+            guard let status = words[spelling]?.card.status, status != .ignored else { return nil }
+            return VocabularyReviewItem(card: entry.card(for: spelling), status: status)
+        }.sorted {
+            let left = $0.card.due ?? .distantFuture
+            let right = $1.card.due ?? .distantFuture
+            return left == right ? $0.id < $1.id : left < right
+        }
+    }
+
+    public func rankedNewReviewWords() async throws -> [String] {
+        let history = try loadReviewHistory()
+        let spellings = try loadWordCards().compactMap { spelling, record in
+            record.card.status == .learning && !spelling.contains(" ") && history.entries[spelling] == nil ? spelling : nil
+        }
+        let frequencies = try await vocabularyFrequencies(for: Set(spellings))
+        return spellings.sorted {
+            let left = frequencies[$0]?.importance ?? 0
+            let right = frequencies[$1]?.importance ?? 0
+            return left == right ? $0 < $1 : left > right
+        }
+    }
+
+    public func nextReview(
+        rankedWords: [String], newLimit: Int, on date: Date = .now
+    ) throws -> VocabularyReviewItem? {
+        let enrolled = try enrolledReviews()
+        if let due = enrolled.first(where: { ($0.card.due ?? .distantFuture) <= date }) { return due }
+        let history = try loadReviewHistory()
+        guard try introducedReviews(in: history, on: date) < newLimit else { return nil }
+        let words = try loadWordCards()
+        let candidates = rankedWords.filter { history.entries[$0] == nil && words[$0]?.card.status == .learning }
+        for start in stride(from: 0, to: candidates.count, by: 32) {
+            try Task.checkCancellation()
+            let batch = candidates[start..<min(start + 32, candidates.count)]
+            let meanings = PolishDictionary.meanings(forSpellings: Set(batch))
+            for spelling in batch {
+                guard let word = words[spelling]?.card else { continue }
+                let choices = newReviewCards(for: spelling, vocabulary: word, meanings: meanings[spelling] ?? [])
+                if choices.count == 1 {
+                    return VocabularyReviewItem(card: choices[0], status: word.status)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func introducedReviews(in history: VocabularyReviewHistory, on date: Date) throws -> Int {
+        let cutoff = try studyDayEnd()
+        let day = cutoff.studyDate(containing: date, calendar: calendar)
+        return history.entries.values.filter { entry in
+            entry.events.first.map { cutoff.studyDate(containing: $0.date, calendar: calendar) == day } ?? false
+        }.count
+    }
+
     public func gradeReview(
-        _ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade, id: UUID, on date: Date = .now
+        _ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade, id: UUID, on date: Date = .now,
+        newLimit: Int? = nil
     ) throws -> VocabularyReviewCard {
         var history = try loadReviewHistory()
         let spelling = card.spelling
@@ -300,6 +364,9 @@ public actor LibraryStore {
             throw VocabularyReviewError.cardChanged
         }
         if let due = card.due, due > date { throw VocabularyReviewError.notDue }
+        if card.due == nil, let newLimit, try introducedReviews(in: history, on: date) >= newLimit {
+            throw VocabularyReviewError.dailyLimitReached
+        }
 
         var entry = history.entries[spelling] ?? .init(meaning: card.meaning, headword: card.headword,
                                                        state: FSRSDefaults().createEmptyCard(now: date))

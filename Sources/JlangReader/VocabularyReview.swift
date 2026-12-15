@@ -15,6 +15,12 @@ public struct VocabularyReviewCard: Equatable, Sendable {
     let lastEventID: UUID?
 }
 
+public struct VocabularyReviewItem: Identifiable, Sendable {
+    public let card: VocabularyReviewCard
+    public let status: WordCard.Status
+    public var id: String { card.spelling }
+}
+
 struct VocabularyReviewHistory: Codable {
     struct Event: Codable {
         let id: UUID
@@ -59,12 +65,13 @@ struct VocabularyReviewHistory: Codable {
 }
 
 enum VocabularyReviewError: LocalizedError {
-    case cardChanged, notDue
+    case cardChanged, notDue, dailyLimitReached
 
     var errorDescription: String? {
         switch self {
-        case .cardChanged: "This review card changed. Reopen it from Vocabulary."
+        case .cardChanged: "This review card changed. Reopen it to continue."
         case .notDue: "This word is scheduled for a later review."
+        case .dailyLimitReached: "You’ve reached today’s new-card limit."
         }
     }
 }

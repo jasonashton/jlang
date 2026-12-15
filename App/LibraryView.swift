@@ -11,6 +11,7 @@ struct LibraryView: View {
     let showInfo: (LibraryBook) -> Void
     let showStats: () -> Void
     let showVocabulary: () -> Void
+    let showReview: () -> Void
     let showSettings: () -> Void
     let showImport: () -> Void
 
@@ -19,6 +20,22 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 26) {
                 header
                 studyCard
+                Button(action: showReview) {
+                    HStack {
+                        Label("Review", systemImage: "rectangle.on.rectangle")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Paper.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(16)
+                    .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .contentShape(RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("openReview")
                 if let current = books.first {
                     continueReading(current)
                     if books.count > 1 {

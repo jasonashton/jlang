@@ -285,7 +285,7 @@ private struct VocabularyDetailView: View {
             if canReview {
                 Section {
                     NavigationLink {
-                        WordReviewView(spelling: entry.id, model: model, status: savedCard.status) {
+                        WordReviewView(spelling: entry.id, model: model, status: savedCard.status) { _ in
                             var known = savedCard
                             known.status = .learned
                             savedCard = try await save(known, entry.id).card
@@ -418,18 +418,126 @@ private struct VocabularyDetailView: View {
     }
 }
 
+struct ReviewQueueView: View {
+    let model: ReaderModel
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("dailyNewReviewLimit") private var newLimit = 5
+    @State private var enrolled: [VocabularyReviewItem] = []
+    @State private var rankedWords: [String]?
+    @State private var selection: VocabularyReviewItem?
+    @State private var isStarting = false
+    @State private var sessionComplete = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Button("Start review", systemImage: "play.fill") { Task { await start() } }
+                        .disabled(isStarting)
+                        .accessibilityIdentifier("startReview")
+                    if isStarting {
+                        ProgressView()
+                    } else if sessionComplete {
+                        Text("You’re caught up for now.")
+                            .foregroundStyle(Paper.secondary)
+                    }
+                }
+                .listRowBackground(Paper.surface)
+
+                if !enrolled.isEmpty {
+                    Section("Enrolled words") {
+                        ForEach(enrolled) { item in
+                            Button {
+                                selection = item
+                            } label: {
+                                LabeledContent {
+                                    if let due = item.card.due {
+                                        Text(due, format: .dateTime.month().day().hour().minute())
+                                            .foregroundStyle(Paper.secondary)
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(item.id).foregroundStyle(Paper.ink)
+                                        Text(item.status.vocabularyLabel).font(.caption).foregroundStyle(Paper.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .listRowBackground(Paper.surface)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Paper.background)
+            .navigationTitle("Review")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .task { await reload() }
+            .sheet(item: $selection, onDismiss: { Task { await reload() } }) { item in
+                NavigationStack {
+                    WordReviewView(spelling: item.id, model: model, status: item.status, initialCard: item.card,
+                                   newLimit: newLimit, advance: next, markKnown: model.markReviewWordKnown)
+                }
+            }
+            .alert("Review", isPresented: Binding(
+                get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
+            }
+        }
+    }
+
+    private func reload() async {
+        do { enrolled = try await model.enrolledReviews() }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    private func start() async {
+        guard !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
+        do { selection = try await next() }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    private func next() async throws -> VocabularyReviewItem? {
+        if let due = try await model.nextReview(rankedWords: [], newLimit: newLimit) {
+            sessionComplete = false
+            return due
+        }
+        if newLimit > 0 {
+            if rankedWords == nil { rankedWords = try await model.rankedNewReviewWords() }
+            if let item = try await model.nextReview(rankedWords: rankedWords ?? [], newLimit: newLimit) {
+                sessionComplete = false
+                return item
+            }
+        }
+        sessionComplete = true
+        return nil
+    }
+}
+
 private struct WordReviewView: View {
     let spelling: String
     let model: ReaderModel
     let status: WordCard.Status
-    let markKnown: () async throws -> Void
+    var initialCard: VocabularyReviewCard?
+    var newLimit: Int?
+    var advance: (() async throws -> VocabularyReviewItem?)?
+    let markKnown: (String) async throws -> Void
 
+    @Environment(\.dismiss) private var dismiss
     @State private var card: VocabularyReviewCard?
     @State private var choices: [VocabularyReviewCard] = []
     @State private var isLoading = true
     @State private var isSaving = false
     @State private var isRevealed = false
     @State private var markedKnown = false
+    @State private var isGraded = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -446,7 +554,7 @@ private struct WordReviewView: View {
                         LabeledContent("Next review") { Text(due, format: .dateTime.month().day().hour().minute().second()) }
                     }
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        if card.due.map({ $0 <= context.date }) ?? true {
+                        if !isGraded && (card.due.map({ $0 <= context.date }) ?? true) {
                             if isRevealed {
                                 Text(card.meaning)
                             } else {
@@ -458,18 +566,34 @@ private struct WordReviewView: View {
                         Button("Forgot") { Task { await grade(card, .forgot) } }
                         Button("Recalled") { Task { await grade(card, .recalled) } }
                     }
+                    if let advance, isGraded || (card.due.map { $0 > .now } ?? false) {
+                        Button("Next word") {
+                            Task {
+                                await save {
+                                    if let item = try await advance() {
+                                        self.card = item.card
+                                        markedKnown = item.status == .learned
+                                        isGraded = false
+                                        isRevealed = false
+                                    } else {
+                                        dismiss()
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 .listRowBackground(Paper.surface)
 
                 if card.due != nil {
                     Section {
-                        if markedKnown || status == .learned {
+                        if markedKnown {
                             Label("Known", systemImage: "checkmark")
                         } else {
                             Button("Mark Known", systemImage: "checkmark") {
                                 Task {
                                     await save {
-                                        try await markKnown()
+                                        try await markKnown(card.spelling)
                                         markedKnown = true
                                     }
                                 }
@@ -506,8 +630,18 @@ private struct WordReviewView: View {
         .background(Paper.background)
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if advance != nil {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
         .task {
             defer { isLoading = false }
+            markedKnown = status == .learned
+            if let initialCard {
+                card = initialCard
+                return
+            }
             do {
                 choices = try await model.reviewCards(for: spelling)
                 if choices.count == 1 { card = choices.first }
@@ -525,8 +659,9 @@ private struct WordReviewView: View {
 
     private func grade(_ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade) async {
         await save {
-            self.card = try await model.gradeReview(card, grade, id: UUID())
+            self.card = try await model.gradeReview(card, grade, id: UUID(), newLimit: newLimit)
             isRevealed = false
+            isGraded = advance != nil
         }
     }
 
