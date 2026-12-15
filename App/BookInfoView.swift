@@ -33,6 +33,10 @@ struct BookInfoView: View {
                         }
                     }
 
+                    if let source = entry.wolneLekturyURL {
+                        WolneLekturyDescription(url: source, model: model)
+                    }
+
                     if let details {
                         stats(details)
                     } else if message == nil {
@@ -40,7 +44,6 @@ struct BookInfoView: View {
                     }
 
                     if let source = entry.wolneLekturyURL {
-                        WolneLekturyDescription(url: source, model: model)
                         Link("View on Wolne Lektury", destination: source)
                             .font(.footnote)
                     }

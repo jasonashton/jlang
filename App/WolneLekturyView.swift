@@ -15,12 +15,15 @@ struct WolneLekturyView: View {
     @State private var filters = WolneLekturyFilters()
     @State private var showsFilters = false
     @State private var visibleBooks: Set<WolneLekturyBook> = []
-    @AppStorage("wolneLekturyShowsEnglishTitles") private var showsEnglishTitles = false
+    @State private var path: [WolneLekturyBook] = []
+    @State private var translationAttempt = 0
+    @State private var translationUnavailable = false
 
     var body: some View {
         if #available(iOS 18.0, *) {
             navigation.modifier(WolneLekturyTitleTranslation(
-                enabled: $showsEnglishTitles, visibleBooks: visibleBooks, model: model
+                attempt: translationAttempt, unavailable: $translationUnavailable,
+                visibleBooks: visibleBooks.union(path.suffix(1)), model: model
             ))
         } else {
             navigation
@@ -28,7 +31,7 @@ struct WolneLekturyView: View {
     }
 
     private var navigation: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let catalog {
                     bookList(catalog)
@@ -51,9 +54,7 @@ struct WolneLekturyView: View {
             .navigationTitle("Wolne Lektury")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: WolneLekturyBook.self) { book in
-                WolneLekturyBookView(
-                    book: book, englishTitle: englishTitle(for: book), model: model, close: close
-                )
+                WolneLekturyBookView(book: book, model: model, close: close)
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -84,7 +85,7 @@ struct WolneLekturyView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(book.title)
                             .font(.system(.headline, design: .serif))
-                        if let title = englishTitle(for: book) {
+                        if let title = model.wolneLekturyEnglishTitle(for: book) {
                             Text(title).font(.subheadline.italic()).foregroundStyle(Paper.secondary)
                                 .accessibilityLabel("English title: \(title)")
                         }
@@ -92,7 +93,7 @@ struct WolneLekturyView: View {
                             Text(book.author).font(.subheadline).foregroundStyle(Paper.secondary)
                         }
                         if !book.genre.isEmpty {
-                            Text(book.genre).font(.caption).foregroundStyle(Paper.secondary)
+                            Text(WolneLekturyLabels.metadata(book.genre)).font(.caption).foregroundStyle(Paper.secondary)
                         }
                     }
                     Spacer(minLength: 8)
@@ -136,14 +137,11 @@ struct WolneLekturyView: View {
                         .foregroundStyle(Paper.secondary)
                 }
                 Spacer(minLength: 0)
-                if #available(iOS 18.0, *) {
-                    Button {
-                        showsEnglishTitles.toggle()
-                    } label: {
-                        Label("English", systemImage: showsEnglishTitles ? "checkmark.circle.fill" : "translate")
+                if translationUnavailable {
+                    Button("Retry English", systemImage: "arrow.clockwise") {
+                        translationUnavailable = false
+                        translationAttempt += 1
                     }
-                    .accessibilityLabel("English title translations")
-                    .accessibilityValue(showsEnglishTitles ? "On" : "Off")
                 }
             }
             .font(.subheadline.weight(.medium))
@@ -158,11 +156,6 @@ struct WolneLekturyView: View {
         }
     }
 
-    private func englishTitle(for book: WolneLekturyBook) -> String? {
-        guard showsEnglishTitles, let title = model.wolneLekturyEnglishTitles[book.id],
-              title.localizedCaseInsensitiveCompare(book.title) != .orderedSame else { return nil }
-        return title
-    }
 }
 
 private struct WolneLekturyFilterView: View {
@@ -174,16 +167,16 @@ private struct WolneLekturyFilterView: View {
         NavigationStack {
             Form {
                 Section {
-                    picker("Genre", values: catalog.genres, selection: $filters.genre)
-                    picker("Literary period", values: catalog.epochs, selection: $filters.epoch)
-                    picker("Literary form", values: catalog.kinds, selection: $filters.kind)
-                    Toggle("Has audiobook", isOn: $filters.hasAudio)
+                    picker("Gatunek (Genre)", values: catalog.genres, selection: $filters.genre)
+                    picker("Epoka (Literary period)", values: catalog.epochs, selection: $filters.epoch)
+                    picker("Rodzaj (Literary form)", values: catalog.kinds, selection: $filters.kind)
+                    Toggle("Ma audiobook (Has audiobook)", isOn: $filters.hasAudio)
                 }
                 Section {
-                    Picker("Difficulty", selection: $filters.difficulty) {
-                        Text("Any").tag(nil as WolneLekturyDifficulty?)
+                    Picker("Trudność (Difficulty)", selection: $filters.difficulty) {
+                        Text("Dowolna (Any)").tag(nil as WolneLekturyDifficulty?)
                         ForEach(WolneLekturyDifficulty.allCases, id: \.self) { level in
-                            Text(level.rawValue).tag(Optional(level))
+                            Text(WolneLekturyLabels.difficulty(level)).tag(Optional(level))
                         }
                     }
                     .pickerStyle(.navigationLink)
@@ -208,8 +201,8 @@ private struct WolneLekturyFilterView: View {
 
     private func picker(_ title: String, values: [String], selection: Binding<String?>) -> some View {
         Picker(title, selection: selection) {
-            Text("Any").tag(nil as String?)
-            ForEach(values, id: \.self) { Text($0).tag(Optional($0)) }
+            Text("Dowolne (Any)").tag(nil as String?)
+            ForEach(values, id: \.self) { Text(WolneLekturyLabels.metadata($0)).tag(Optional($0)) }
         }
         .pickerStyle(.navigationLink)
     }
@@ -217,7 +210,6 @@ private struct WolneLekturyFilterView: View {
 
 private struct WolneLekturyBookView: View {
     let book: WolneLekturyBook
-    let englishTitle: String?
     let model: ReaderModel
     let close: () -> Void
 
@@ -235,12 +227,12 @@ private struct WolneLekturyBookView: View {
                         Text(book.title)
                             .font(.system(.title, design: .serif))
                             .accessibilityAddTraits(.isHeader)
-                        if let englishTitle {
+                        if let englishTitle = model.wolneLekturyEnglishTitle(for: book) {
                             Text(englishTitle).italic().foregroundStyle(Paper.secondary)
                         }
                         if !book.author.isEmpty { Text(book.author).foregroundStyle(Paper.secondary) }
                         if !book.genre.isEmpty {
-                            Text(book.genre).font(.subheadline).foregroundStyle(Paper.secondary)
+                            Text(WolneLekturyLabels.metadata(book.genre)).font(.subheadline).foregroundStyle(Paper.secondary)
                         }
                     }
                 }
@@ -253,18 +245,20 @@ private struct WolneLekturyBookView: View {
                         .controlSize(.large)
                         .foregroundStyle(Paper.accentInk)
                 }
+                WolneLekturyDescription(url: book.url, model: model)
                 Link("View on Wolne Lektury", destination: book.url)
                     .font(.subheadline)
                     .disabled(isImporting)
-                WolneLekturyDescription(url: book.url, model: model)
                 VStack(alignment: .leading, spacing: 8) {
                     if let epoch = book.epoch, !epoch.isEmpty, epoch != "nie dotyczy" {
-                        LabeledContent("Literary period", value: epoch)
+                        LabeledContent("Literary period", value: WolneLekturyLabels.metadata(epoch))
                     }
-                    if let kind = book.kind, !kind.isEmpty { LabeledContent("Literary form", value: kind) }
+                    if let kind = book.kind, !kind.isEmpty {
+                        LabeledContent("Literary form", value: WolneLekturyLabels.metadata(kind))
+                    }
                     if book.hasAudio == true { Label("Audiobook available", systemImage: "headphones") }
                     if book.difficulty != .unrated {
-                        LabeledContent("Estimated difficulty", value: book.difficulty.rawValue)
+                        LabeledContent("Estimated difficulty", value: WolneLekturyLabels.difficulty(book.difficulty))
                     }
                 }
                 .font(.subheadline)
@@ -355,28 +349,48 @@ private struct WolneLekturyCover: View {
 struct WolneLekturyDescription: View {
     let url: URL
     let model: ReaderModel
-    @State private var paragraphs: [String] = []
+    @State private var state = LoadState.loading
+    @State private var attempt = 0
+
+    private enum LoadState {
+        case loading
+        case loaded([String])
+        case failed
+    }
 
     var body: some View {
-        Group {
-            if !paragraphs.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("About the book").font(.headline).accessibilityAddTraits(.isHeader)
-                    Text(paragraphs.joined(separator: "\n\n")).foregroundStyle(Paper.secondary)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("About the book").font(.headline).accessibilityAddTraits(.isHeader)
+            switch state {
+            case .loading:
+                ProgressView("Loading description…")
+            case .loaded(let paragraphs) where paragraphs.isEmpty:
+                Text("Wolne Lektury has no description for this book.")
+                    .foregroundStyle(Paper.secondary)
+            case .loaded(let paragraphs):
+                Text(paragraphs.joined(separator: "\n\n")).foregroundStyle(Paper.secondary)
+            case .failed:
+                Text("Couldn’t load the description.").foregroundStyle(Paper.secondary)
+                Button("Retry") { attempt += 1 }
             }
         }
-        .task(id: url) {
-            guard let result = try? await model.wolneLekturyDescription(at: url),
-                  !Task.isCancelled else { return }
-            paragraphs = result
+        .task(id: attempt) {
+            state = .loading
+            do {
+                let paragraphs = try await model.wolneLekturyDescription(at: url)
+                try Task.checkCancellation()
+                state = .loaded(paragraphs)
+            } catch {
+                if !Task.isCancelled { state = .failed }
+            }
         }
     }
 }
 
 @available(iOS 18.0, *)
 private struct WolneLekturyTitleTranslation: ViewModifier {
-    @Binding var enabled: Bool
+    let attempt: Int
+    @Binding var unavailable: Bool
     let visibleBooks: Set<WolneLekturyBook>
     let model: ReaderModel
 
@@ -387,26 +401,21 @@ private struct WolneLekturyTitleTranslation: ViewModifier {
 
     @State private var configuration: TranslationSession.Configuration?
     @State private var sink: BatchSink?
-    @State private var errorMessage: String?
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: enabled, initial: true) { _, enabled in
-                configuration = enabled ? .init(source: .init(identifier: "pl"), target: .init(identifier: "en")) : nil
+            .onChange(of: attempt, initial: true) { _, _ in
+                if configuration == nil {
+                    configuration = .init(source: .init(identifier: "pl"), target: .init(identifier: "en"))
+                } else {
+                    configuration?.invalidate()
+                }
             }
             .onChange(of: visibleBooks) { _, books in
                 sink?.continuation.yield(books)
             }
             .translationTask(configuration) { session in
                 await translateTitles(with: session)
-            }
-            .alert("English titles unavailable", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(errorMessage ?? "")
             }
     }
 
@@ -437,15 +446,7 @@ private struct WolneLekturyTitleTranslation: ViewModifier {
                 }
             }
         } catch {
-            guard enabled, !Task.isCancelled else { return }
-            enabled = false
-            switch error {
-            case TranslationError.unsupportedSourceLanguage, TranslationError.unsupportedTargetLanguage,
-                 TranslationError.unsupportedLanguagePairing:
-                errorMessage = "Polish–English translation is unavailable on this device."
-            default:
-                errorMessage = "Tap English again to retry or finish downloading the translation languages."
-            }
+            if !Task.isCancelled { unavailable = true }
         }
     }
 }

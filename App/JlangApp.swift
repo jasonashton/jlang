@@ -87,6 +87,12 @@ final class ReaderModel {
         return paragraphs
     }
 
+    func wolneLekturyEnglishTitle(for book: WolneLekturyBook) -> String? {
+        guard let title = wolneLekturyEnglishTitles[book.id], !title.isEmpty,
+              title.localizedCaseInsensitiveCompare(book.title) != .orderedSame else { return nil }
+        return title
+    }
+
     func importWolneLekturyBook(_ book: WolneLekturyBook) async throws {
         isBusy = true
         defer { isBusy = false }
