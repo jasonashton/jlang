@@ -58,6 +58,8 @@ public actor LibraryStore {
     private var cards: [String: StoredWordCard]?
     private var reviewHistory: VocabularyReviewHistory?
     private var activeStudy: ActiveStudyHistory?
+    private var vocabularyCoverage: [String: BookVocabularyCoverage]?
+    private var coverageTasks: [String: Task<BookVocabularyCoverage, Error>] = [:]
 
     public init(directory: URL, calendar: Calendar = .autoupdatingCurrent) {
         self.directory = directory
@@ -498,6 +500,83 @@ public actor LibraryStore {
         }.sorted { $0.id.compare($1.id, locale: polish) == .orderedAscending }
     }
 
+    public func cachedBookVocabularyCoverage() -> [String: BookVocabularyCoverage] {
+        if let vocabularyCoverage { return vocabularyCoverage }
+        let loaded = (try? Data(contentsOf: coverageURL)).flatMap {
+            try? JSONDecoder().decode([String: BookVocabularyCoverage].self, from: $0)
+        } ?? [:]
+        vocabularyCoverage = loaded
+        return loaded
+    }
+
+    public func bookVocabularyCoverage(
+        for book: LibraryBook, force: Bool = false, on date: Date = .now
+    ) async throws -> BookVocabularyCoverage {
+        let folder = bookDirectory(book.id)
+        return try await refreshCoverage(key: BookVocabularyCoverage.key(for: book), force: force, on: date) {
+            try Self.wordFrequencies(in: folder)
+        }
+    }
+
+    public func bookVocabularyCoverage(
+        for book: WolneLekturyBook, force: Bool = false, on date: Date = .now
+    ) async throws -> BookVocabularyCoverage {
+        if let imported = try loadCatalog().entries.first(where: { $0.wolneLekturyURL == book.url }) {
+            return try await bookVocabularyCoverage(for: imported, force: force, on: date)
+        }
+        let key = BookVocabularyCoverage.key(for: book)
+        let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        let folder = directory.appendingPathComponent("wolne-lektury-word-frequencies", isDirectory: true)
+        let index = folder.appendingPathComponent("\(digest)-v1.json")
+        return try await refreshCoverage(key: key, force: force, on: date) {
+            if let counts = Self.readWordFrequencies(at: index) { return counts }
+            let file = try await WolneLektury.downloadEPUB(for: book)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let book = try EPUB.read(from: file, fallbackTitle: book.title).book
+            let counts = try Self.wordFrequencies(in: book)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            Self.cacheWordFrequencies(counts, at: index)
+            return counts
+        }
+    }
+
+    private var coverageURL: URL { directory.appendingPathComponent("book-vocabulary-coverage-v1.json") }
+
+    private func refreshCoverage(
+        key: String, force: Bool, on date: Date,
+        frequencies: @escaping @Sendable () async throws -> [String: Int]
+    ) async throws -> BookVocabularyCoverage {
+        if let task = coverageTasks[key] { return try await task.value }
+        if !force, let cached = cachedBookVocabularyCoverage()[key],
+           (0..<24 * 60 * 60).contains(date.timeIntervalSince(cached.checkedAt)) {
+            return cached
+        }
+        let cards = try loadWordCards()
+        let task = Task.detached(priority: .utility) {
+            var known = 0
+            var total = 0
+            for (form, occurrences) in try await frequencies() {
+                switch cards[form]?.card.status {
+                case .ignored: continue
+                case .learned: known += occurrences
+                default: break
+                }
+                total += occurrences
+            }
+            return BookVocabularyCoverage(knownWords: known, totalWords: total, checkedAt: date)
+        }
+        coverageTasks[key] = task
+        defer { coverageTasks[key] = nil }
+        let result = try await task.value
+        var next = cachedBookVocabularyCoverage()
+        next[key] = result
+        vocabularyCoverage = next
+        if let data = try? JSONEncoder().encode(next) {
+            try? data.write(to: coverageURL, options: .atomic)
+        }
+        return result
+    }
+
     public func vocabularyFrequencies(for spellings: Set<String>) async throws -> [String: VocabularyFrequency] {
         guard !spellings.isEmpty else { return [:] }
         let folders = try loadCatalog().entries.map { bookDirectory($0.id) }
@@ -725,12 +804,19 @@ public actor LibraryStore {
 
     private static func wordFrequencies(in folder: URL) throws -> [String: Int] {
         let cache = folder.appendingPathComponent("word-frequencies-v1.json")
-        if let data = try? Data(contentsOf: cache),
-           let counts = try? JSONDecoder().decode([String: Int].self, from: data) {
-            return counts
-        }
+        if let counts = readWordFrequencies(at: cache) { return counts }
         let data = try Data(contentsOf: folder.appendingPathComponent("text.json"))
         let book = try JSONDecoder().decode(Book.self, from: data)
+        let counts = try wordFrequencies(in: book)
+        cacheWordFrequencies(counts, at: cache)
+        return counts
+    }
+
+    private static func readWordFrequencies(at url: URL) -> [String: Int]? {
+        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: Int].self, from: $0) }
+    }
+
+    private static func wordFrequencies(in book: Book) throws -> [String: Int] {
         var counts: [String: Int] = [:]
         for chapter in book.chapters {
             try Task.checkCancellation()
@@ -738,11 +824,14 @@ public actor LibraryStore {
                 WordForms.count(in: sentence, into: &counts)
             }
         }
+        return counts
+    }
+
+    private static func cacheWordFrequencies(_ counts: [String: Int], at url: URL) {
         // The index is derived from the EPUB text and can always be regenerated.
         if let encoded = try? JSONEncoder().encode(counts) {
-            try? encoded.write(to: cache, options: .atomic)
+            try? encoded.write(to: url, options: .atomic)
         }
-        return counts
     }
 
     private var wordCardsURL: URL { directory.appendingPathComponent("word-cards.json") }

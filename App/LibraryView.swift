@@ -4,6 +4,7 @@ import SwiftUI
 
 struct LibraryView: View {
     let books: [LibraryBook]
+    let vocabularyCoverage: [String: BookVocabularyCoverage]
     let studyProgress: DailyStudyProgress
     let currentStreak: Int?
     let coverURL: (LibraryBook) -> URL?
@@ -176,6 +177,7 @@ struct LibraryView: View {
                                     .foregroundStyle(Paper.secondary)
                                     .lineLimit(2)
                             }
+                            knownWords(book)
                             ProgressView(value: Double(book.sentenceNumber), total: Double(book.sentenceCount))
                                 .padding(.top, 8)
                                 .accessibilityLabel("Reading progress")
@@ -215,6 +217,7 @@ struct LibraryView: View {
                                         .font(.caption)
                                         .foregroundStyle(Paper.secondary)
                                 }
+                                knownWords(book)
                             }
                             Spacer(minLength: 8)
                         }
@@ -226,6 +229,13 @@ struct LibraryView: View {
                 }
                 if book.id != books.last?.id { Divider() }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func knownWords(_ book: LibraryBook) -> some View {
+        if let fraction = vocabularyCoverage[BookVocabularyCoverage.key(for: book)]?.fraction {
+            KnownWordsLabel(fraction: fraction)
         }
     }
 

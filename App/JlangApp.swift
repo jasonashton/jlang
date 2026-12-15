@@ -35,6 +35,7 @@ final class ReaderModel {
     var wolneLekturyEnglishTitles: [String: String] = [:]
     private(set) var metadataInProgress: Set<String> = []
     private(set) var vocabularyRevision = 0
+    private(set) var bookVocabularyCoverage: [String: BookVocabularyCoverage] = [:]
     private(set) var studyProgress = DailyStudyProgress()
     private(set) var currentStreak: Int?
     private(set) var studyDayEnd = StudyDayEnd.midnight
@@ -54,6 +55,7 @@ final class ReaderModel {
 
     func start() async {
         guard !isReady else { return }
+        bookVocabularyCoverage = await store.cachedBookVocabularyCoverage()
         do {
             books = try await store.books()
             session = try await store.resume()
@@ -209,6 +211,16 @@ final class ReaderModel {
         let details = try await store.details(for: book.id)
         books = try await store.books()
         return details
+    }
+
+    func refreshBookVocabularyCoverage(for book: LibraryBook, force: Bool = false) async throws {
+        let coverage = try await store.bookVocabularyCoverage(for: book, force: force)
+        bookVocabularyCoverage[BookVocabularyCoverage.key(for: book)] = coverage
+    }
+
+    func refreshBookVocabularyCoverage(for book: WolneLekturyBook, force: Bool) async throws {
+        let coverage = try await store.bookVocabularyCoverage(for: book, force: force)
+        bookVocabularyCoverage[BookVocabularyCoverage.key(for: book)] = coverage
     }
 
     func fetchMetadata(for book: LibraryBook) async throws -> Bool {
@@ -422,6 +434,11 @@ private struct ReaderRoot: View {
         return model.session == nil
     }
 
+    private var libraryCoverageKeys: [String]? {
+        guard scenePhase == .active else { return nil }
+        return model.books.map { BookVocabularyCoverage.key(for: $0) }
+    }
+
     private struct StudyDisplay: Equatable {
         let isLibrary: Bool?
         let dayEnd: StudyDayEnd
@@ -452,6 +469,7 @@ private struct ReaderRoot: View {
             } else if model.isReady {
                 LibraryView(
                     books: model.books,
+                    vocabularyCoverage: model.bookVocabularyCoverage,
                     studyProgress: model.studyProgress,
                     currentStreak: model.currentStreak,
                     coverURL: model.coverURL(for:),
@@ -464,6 +482,13 @@ private struct ReaderRoot: View {
                     showImport: { showsImport = true },
                     showWolneLektury: { showsWolneLektury = true }
                 )
+                .task(id: libraryCoverageKeys) {
+                    guard scenePhase == .active else { return }
+                    for book in model.books {
+                        guard !Task.isCancelled else { break }
+                        try? await model.refreshBookVocabularyCoverage(for: book)
+                    }
+                }
             } else {
                 ProgressView()
             }

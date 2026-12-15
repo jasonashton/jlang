@@ -367,7 +367,7 @@ final class ReaderTests: XCTestCase {
         return directory
     }
 
-    private func writeBook(to directory: URL, addNavigation: Bool = false) throws -> URL {
+    private func writeBook(to directory: URL, addNavigation: Bool = false, firstHeading: String = "Początek") throws -> URL {
         let url = directory.appendingPathComponent("sample.epub")
         let archive = try Archive(url: url, accessMode: .create)
         var files = [
@@ -390,7 +390,7 @@ final class ReaderTests: XCTestCase {
             "OPS/text/pierwszy rozdzial.xhtml": """
                 <html xmlns="http://www.w3.org/1999/xhtml">
                   <head><title>Ignore this text</title></head>
-                  <body><h1>Początek</h1>
+                  <body><h1>\(firstHeading)</h1>
                     <p>Zażółć&nbsp;<em>gęślą</em> jaźń. Potem odpocznij!</p>
                     <p id="second">To koniec.</p>
                   </body>
@@ -455,6 +455,41 @@ extension ReaderTests {
         XCTAssertEqual(stats.totals.wordsRead, 10)
         XCTAssertEqual(stats.totals.sentencesRead, 5)
         XCTAssertEqual(stats.currentStreak, 1)
+    }
+
+    func testBookVocabularyCoverageCountsOccurrencesAndRefreshesPersistedResults() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = directory.appendingPathComponent("library")
+        let source = try writeBook(to: directory, firstHeading: "Początek początek początkiem")
+        let store = LibraryStore(directory: library)
+        let book = try await store.importBook(from: source).entry
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        try await store.saveWordCard(WordCard(status: .learned), for: "POCZĄTEK", on: day)
+        try await store.saveWordCard(WordCard(status: .ignored), for: "noc", on: day)
+        try await store.saveWordCard(WordCard(status: .learning), for: "początkiem", on: day)
+
+        let initial = try await store.bookVocabularyCoverage(for: book, on: day)
+        XCTAssertEqual(initial.knownWords, 2)
+        XCTAssertEqual(initial.totalWords, 12)
+        let reopened = LibraryStore(directory: library)
+        let cache = await reopened.cachedBookVocabularyCoverage()
+        XCTAssertEqual(cache[BookVocabularyCoverage.key(for: book)], initial)
+
+        let later = day.addingTimeInterval(60)
+        try await reopened.saveWordCard(WordCard(status: .learned), for: "gęślą", on: later)
+        let fresh = try await reopened.bookVocabularyCoverage(for: book, on: later)
+        XCTAssertEqual(fresh, initial)
+        let manual = try await reopened.bookVocabularyCoverage(for: book, force: true, on: later)
+        XCTAssertEqual(manual.knownWords, 3)
+        XCTAssertEqual(manual.checkedAt, later)
+
+        let nextDay = later.addingTimeInterval(24 * 60 * 60)
+        try await reopened.saveWordCard(WordCard(status: .ignored), for: "początek", on: nextDay)
+        let expired = try await reopened.bookVocabularyCoverage(for: book, on: nextDay)
+        XCTAssertEqual(expired.knownWords, 1)
+        XCTAssertEqual(expired.totalWords, 10)
+        XCTAssertEqual(expired.checkedAt, nextDay)
     }
 
     func testVocabularyFrequenciesCombineNewEncountersAndExistingBooks() async throws {

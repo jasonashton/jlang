@@ -95,6 +95,9 @@ struct WolneLekturyView: View {
                         if !book.genre.isEmpty {
                             Text(WolneLekturyLabels.metadata(book.genre)).font(.caption).foregroundStyle(Paper.secondary)
                         }
+                        if let fraction = model.bookVocabularyCoverage[BookVocabularyCoverage.key(for: book)]?.fraction {
+                            KnownWordsLabel(fraction: fraction)
+                        }
                     }
                     Spacer(minLength: 8)
                     if imported.contains(book.url) {
@@ -244,6 +247,9 @@ private struct WolneLekturyBookView: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
                         .foregroundStyle(Paper.accentInk)
+                }
+                BookVocabularyCoverageView(coverage: model.bookVocabularyCoverage[BookVocabularyCoverage.key(for: book)]) {
+                    try await model.refreshBookVocabularyCoverage(for: book, force: $0)
                 }
                 WolneLekturyDescription(url: book.url, model: model)
                 Link("View on Wolne Lektury", destination: book.url)
