@@ -84,9 +84,21 @@ Word forms the learner marks Known for the first time, either directly or after 
 
 A local calendar day on which the learner records study time, reads words, or makes new vocabulary progress.
 
+**Study day**
+
+The period between consecutive occurrences of the learner’s daily cutoff. It is named after the date on which it starts.
+
+**Vocabulary review**
+
+A scheduled attempt to recall the meaning of a **Word form** and grade the result.
+
+**Review schedule**
+
+The due time and review history for a **Word form** in vocabulary review. A learner can mark the form as a **Known word** and continue reviewing it as scheduled.
+
 **Active study time**
 
-Time spent in the foreground reader between interactions close enough together to confirm continued study.
+Time spent reading or doing **Vocabulary reviews** in the foreground, confirmed by interactions close enough together to show continued study.
 
 **Daily study goal**
 

@@ -84,7 +84,7 @@ struct VocabularyView: View {
             }
             .navigationDestination(for: String.self) { spelling in
                 if let entry = entries?.first(where: { $0.id == spelling }) {
-                    VocabularyDetailView(entry: entry, entries: $entries, frequencies: $frequencies, save: save)
+                    VocabularyDetailView(entry: entry, entries: $entries, frequencies: $frequencies, save: save, model: model)
                 }
             }
         }
@@ -230,12 +230,14 @@ private struct VocabularyDetailView: View {
     @Binding var entries: [SavedVocabularyEntry]?
     @Binding var frequencies: [String: VocabularyFrequency]?
     let save: (WordCard, String) async throws -> SavedVocabularyEntry
+    let model: ReaderModel
 
     @State private var draft: WordCard
     @State private var savedCard: WordCard
     @State private var dictionary: DictionaryDetails?
     @State private var isSaving = false
     @State private var saveError: String?
+    @State private var canReview = false
     @FocusState private var isMeaningFocused: Bool
 
     private struct DictionaryDetails {
@@ -246,12 +248,13 @@ private struct VocabularyDetailView: View {
     init(
         entry: SavedVocabularyEntry, entries: Binding<[SavedVocabularyEntry]?>,
         frequencies: Binding<[String: VocabularyFrequency]?>,
-        save: @escaping (WordCard, String) async throws -> SavedVocabularyEntry
+        save: @escaping (WordCard, String) async throws -> SavedVocabularyEntry, model: ReaderModel
     ) {
         self.entry = entry
         _entries = entries
         _frequencies = frequencies
         self.save = save
+        self.model = model
         _draft = State(initialValue: entry.card)
         _savedCard = State(initialValue: entry.card)
     }
@@ -276,6 +279,24 @@ private struct VocabularyDetailView: View {
             }
             .listRowBackground(Paper.surface)
             .disabled(isSaving)
+
+            if canReview {
+                Section {
+                    NavigationLink {
+                        WordReviewView(spelling: entry.id, model: model, status: savedCard.status) {
+                            var known = savedCard
+                            known.status = .learned
+                            savedCard = try await save(known, entry.id).card
+                            draft.status = savedCard.status
+                        }
+                    } label: {
+                        Label("Review this word", systemImage: "rectangle.on.rectangle")
+                    }
+                    .disabled(draft != savedCard)
+                    .accessibilityIdentifier("reviewVocabularyWord")
+                }
+                .listRowBackground(Paper.surface)
+            }
 
             if let source = entry.source {
                 Section("From your reading") {
@@ -366,6 +387,10 @@ private struct VocabularyDetailView: View {
             }.value
             if !Task.isCancelled { dictionary = result }
         }
+        .task(id: savedCard) {
+            let card = try? await model.reviewCard(for: entry.id)
+            if !Task.isCancelled { canReview = card != nil }
+        }
         .alert("Couldn’t save word", isPresented: Binding(
             get: { saveError != nil }, set: { if !$0 { saveError = nil } }
         )) {
@@ -388,6 +413,103 @@ private struct VocabularyDetailView: View {
         } catch {
             saveError = error.localizedDescription
         }
+    }
+}
+
+private struct WordReviewView: View {
+    let spelling: String
+    let model: ReaderModel
+    let status: WordCard.Status
+    let markKnown: () async throws -> Void
+
+    @State private var card: VocabularyReviewCard?
+    @State private var isLoading = true
+    @State private var isSaving = false
+    @State private var isRevealed = false
+    @State private var markedKnown = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Form {
+            if let card {
+                Section {
+                    Text(card.spelling)
+                        .font(.system(.largeTitle, design: .serif))
+                        .accessibilityAddTraits(.isHeader)
+                    if let due = card.due {
+                        LabeledContent("Next review") { Text(due, format: .dateTime.month().day().hour().minute().second()) }
+                    }
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        if card.due.map({ $0 <= context.date }) ?? true {
+                            if isRevealed {
+                                Text(card.meaning)
+                            } else {
+                                Button("Reveal meaning") { isRevealed = true }
+                            }
+                        }
+                    }
+                    if isRevealed {
+                        Button("Forgot") { Task { await grade(card, .forgot) } }
+                        Button("Recalled") { Task { await grade(card, .recalled) } }
+                    }
+                }
+                .listRowBackground(Paper.surface)
+
+                if card.due != nil {
+                    Section {
+                        if markedKnown || status == .learned {
+                            Label("Known", systemImage: "checkmark")
+                        } else {
+                            Button("Mark Known", systemImage: "checkmark") {
+                                Task {
+                                    await save {
+                                        try await markKnown()
+                                        markedKnown = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .listRowBackground(Paper.surface)
+                }
+            } else if isLoading {
+                ProgressView()
+            } else if errorMessage == nil {
+                Text("This word is unavailable for review.")
+            }
+        }
+        .disabled(isSaving)
+        .scrollContentBackground(.hidden)
+        .background(Paper.background)
+        .navigationTitle("Review")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            defer { isLoading = false }
+            do { card = try await model.reviewCard(for: spelling) }
+            catch { errorMessage = error.localizedDescription }
+        }
+        .alert("Review", isPresented: Binding(
+            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func grade(_ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade) async {
+        await save {
+            self.card = try await model.gradeReview(card, grade, id: UUID())
+            isRevealed = false
+        }
+    }
+
+    private func save(_ operation: () async throws -> Void) async {
+        guard !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
+        do { try await operation() }
+        catch { errorMessage = error.localizedDescription }
     }
 }
 

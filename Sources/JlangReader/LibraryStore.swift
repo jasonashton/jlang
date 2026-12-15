@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import FSRS
 
 public struct LibraryBook: Codable, Equatable, Identifiable, Sendable {
     public let id: String
@@ -54,6 +55,7 @@ public actor LibraryStore {
     private var catalog: Catalog?
     private var session: ReadingSession?
     private var cards: [String: StoredWordCard]?
+    private var reviewHistory: VocabularyReviewHistory?
     private var activeStudy: ActiveStudyHistory?
 
     public init(directory: URL, calendar: Calendar = .autoupdatingCurrent) {
@@ -255,6 +257,56 @@ public actor LibraryStore {
             }
             return (spelling, card)
         })
+    }
+
+    public func reviewCard(for word: String) throws -> VocabularyReviewCard? {
+        let spelling = WordForms.key(for: word)
+        return try reviewCard(forSpelling: spelling, history: loadReviewHistory())
+    }
+
+    private func reviewCard(forSpelling spelling: String, history: VocabularyReviewHistory) throws -> VocabularyReviewCard? {
+        guard let vocabulary = try loadWordCards()[spelling]?.card, vocabulary.status != .ignored else { return nil }
+        if let entry = history.entries[spelling] { return entry.card(for: spelling) }
+        let meaning = vocabulary.meaning.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard vocabulary.status == .learning, !meaning.isEmpty else { return nil }
+        return VocabularyReviewCard(spelling: spelling, meaning: meaning, due: nil, lastEventID: nil)
+    }
+
+    public func gradeReview(
+        _ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade, id: UUID, on date: Date = .now
+    ) throws -> VocabularyReviewCard {
+        var history = try loadReviewHistory()
+        let spelling = card.spelling
+        if let entry = history.entries[spelling], entry.events.contains(where: { $0.id == id }) {
+            return entry.card(for: spelling)
+        }
+        guard try reviewCard(forSpelling: spelling, history: history) == card else {
+            throw VocabularyReviewError.cardChanged
+        }
+        if let due = card.due, due > date { throw VocabularyReviewError.notDue }
+
+        var entry = history.entries[spelling] ?? .init(meaning: card.meaning, state: FSRSDefaults().createEmptyCard(now: date))
+        let result = try FSRS(parameters: history.parameters).next(card: entry.state, now: date, grade: grade.rating)
+        entry.state = result.card
+        entry.events.append(.init(id: id, date: date, grade: grade, due: result.card.due))
+        history.entries[spelling] = entry
+        try JSONEncoder().encode(history).write(to: reviewHistoryURL, options: .atomic)
+        reviewHistory = history
+        return entry.card(for: spelling)
+    }
+
+    private var reviewHistoryURL: URL { directory.appendingPathComponent("vocabulary-reviews.json") }
+
+    private func loadReviewHistory() throws -> VocabularyReviewHistory {
+        if let reviewHistory { return reviewHistory }
+        let history: VocabularyReviewHistory
+        do {
+            history = try JSONDecoder().decode(VocabularyReviewHistory.self, from: Data(contentsOf: reviewHistoryURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            history = VocabularyReviewHistory()
+        }
+        reviewHistory = history
+        return history
     }
 
     public func savedVocabulary() throws -> [SavedVocabularyEntry] {
