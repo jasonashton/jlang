@@ -60,6 +60,11 @@ struct ReadingView: View {
                         isSentenceHidden: isSentenceHidden,
                         isHolding: isHolding,
                         revealSentence: revealSentence,
+                        listeningTouchSurface: mode == .listen ? ReadingTouchSurface(
+                            popout: selectedWord == nil ? nil : popupFrame,
+                            hold: setHold,
+                            dismissWord: tapListeningText
+                        ) : nil,
                         isBusy: isBusy,
                         isFinished: session.entry.finishedAt != nil,
                         typography: preferences.typography(for: mode),
@@ -80,8 +85,10 @@ struct ReadingView: View {
                 }
             }
             .background {
-                ReadingTouchSurface(popout: selectedWord == nil ? nil : popupFrame, hold: setHold, dismissWord: dismissWord)
-                    .allowsHitTesting(false)
+                if mode != .listen {
+                    ReadingTouchSurface(popout: selectedWord == nil ? nil : popupFrame, hold: setHold, dismissWord: dismissWord)
+                        .allowsHitTesting(false)
+                }
             }
             timeRemaining
         }
@@ -132,8 +139,17 @@ struct ReadingView: View {
     }
 
     private func revealSentence() {
+        guard isSentenceHidden else { return }
         studyInteraction()
         revealedPosition = position
+    }
+
+    private func tapListeningText() {
+        if isSentenceHidden {
+            revealSentence()
+        } else {
+            dismissWord()
+        }
     }
 
     private var timeRemaining: some View {

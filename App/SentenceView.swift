@@ -13,6 +13,7 @@ struct PaginatedReadingView: View {
     let isSentenceHidden: Bool
     let isHolding: Bool
     let revealSentence: () -> Void
+    let listeningTouchSurface: ReadingTouchSurface?
     let isBusy: Bool
     let isFinished: Bool
     let typography: ReaderTypography
@@ -88,7 +89,11 @@ struct PaginatedReadingView: View {
                                         Text("Tap to reveal · Hold to translate")
                                             .font(.footnote)
                                             .foregroundStyle(Paper.secondary)
-                                            .accessibilityHidden(true)
+                                            .accessibilityLabel("Reveal sentence")
+                                            .accessibilityHint("Touch and hold to preview translations")
+                                            .accessibilityAddTraits(.isButton)
+                                            .accessibilityAction { revealSentence() }
+                                            .accessibilityIdentifier("revealSentence")
                                     } else if toggleTranslation != nil {
                                         translationSlot(translation)
                                     }
@@ -98,22 +103,11 @@ struct PaginatedReadingView: View {
                         .frame(width: width)
                         .padding(.vertical, 16)
                         .frame(maxWidth: .infinity)
-                        .overlay {
-                            if isSentenceHidden {
-                                Button(action: revealSentence) {
-                                    Rectangle().fill(.clear)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Reveal sentence")
-                                .accessibilityHint("Touch and hold to preview translations")
-                                .accessibilityIdentifier("revealSentence")
-                            }
-                        }
                     }
                     .id(range.lowerBound)
                     .scrollBounceBehavior(.basedOnSize)
                 }
+                .background { listeningTouchSurface.allowsHitTesting(false) }
 
                 let canFinish = lastChapter && !isFinished && range.upperBound == chapter.sentences.count
                     && (!showsPage || page != nil)
