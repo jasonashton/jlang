@@ -1,0 +1,207 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		FD1000000000000000000001 /* JlangApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000001 /* JlangApp.swift */; };
+		FD1000000000000000000002 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000002 /* LibraryView.swift */; };
+		FD1000000000000000000003 /* ImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000003 /* ImportView.swift */; };
+		FD1000000000000000000004 /* ReadingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000004 /* ReadingView.swift */; };
+		FD1000000000000000000005 /* SentenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000005 /* SentenceView.swift */; };
+		FD1000000000000000000006 /* JlangReader in Frameworks */ = {isa = PBXBuildFile; productRef = FD8000000000000000000002 /* JlangReader */; };
+		FD1000000000000000000007 /* WordCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000007 /* WordCardView.swift */; };
+		FD1000000000000000000008 /* BookInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000008 /* BookInfoView.swift */; };
+		FD1000000000000000000009 /* ReadingInteractions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000009 /* ReadingInteractions.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		FD2000000000000000000001 /* JlangApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JlangApp.swift; sourceTree = "<group>"; };
+		FD2000000000000000000002 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		FD2000000000000000000003 /* ImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportView.swift; sourceTree = "<group>"; };
+		FD2000000000000000000004 /* ReadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingView.swift; sourceTree = "<group>"; };
+		FD2000000000000000000005 /* SentenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentenceView.swift; sourceTree = "<group>"; };
+		FD2000000000000000000006 /* jlang.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = jlang.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FD2000000000000000000007 /* WordCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordCardView.swift; sourceTree = "<group>"; };
+		FD2000000000000000000008 /* BookInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookInfoView.swift; sourceTree = "<group>"; };
+		FD2000000000000000000009 /* ReadingInteractions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingInteractions.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		FD3000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (FD1000000000000000000006 /* JlangReader in Frameworks */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		FD4000000000000000000001 = {
+			isa = PBXGroup;
+			children = (FD4000000000000000000002 /* App */, FD4000000000000000000003 /* Products */,);
+			sourceTree = "<group>";
+		};
+		FD4000000000000000000002 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				FD2000000000000000000001 /* JlangApp.swift */,
+				FD2000000000000000000002 /* LibraryView.swift */,
+				FD2000000000000000000003 /* ImportView.swift */,
+				FD2000000000000000000004 /* ReadingView.swift */,
+				FD2000000000000000000009 /* ReadingInteractions.swift */,
+				FD2000000000000000000005 /* SentenceView.swift */,
+				FD2000000000000000000008 /* BookInfoView.swift */,
+				FD2000000000000000000007 /* WordCardView.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		FD4000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (FD2000000000000000000006 /* jlang.app */,);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FD5000000000000000000001 /* jlang */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FD9000000000000000000002 /* Build configuration list for PBXNativeTarget "jlang" */;
+			buildPhases = (FD3000000000000000000001 /* Sources */, FD3000000000000000000002 /* Frameworks */, FD3000000000000000000003 /* Resources */,);
+			buildRules = ();
+			dependencies = ();
+			name = jlang;
+			packageProductDependencies = (FD8000000000000000000002 /* JlangReader */,);
+			productName = jlang;
+			productReference = FD2000000000000000000006 /* jlang.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FD6000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = { FD5000000000000000000001 = { CreatedOnToolsVersion = 16.0; }; };
+			};
+			buildConfigurationList = FD9000000000000000000001 /* Build configuration list for PBXProject "jlang" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base,);
+			mainGroup = FD4000000000000000000001;
+			packageReferences = (FD8000000000000000000001 /* XCLocalSwiftPackageReference "." */,);
+			productRefGroup = FD4000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (FD5000000000000000000001 /* jlang */,);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		FD3000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		FD3000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FD1000000000000000000001 /* JlangApp.swift in Sources */,
+				FD1000000000000000000002 /* LibraryView.swift in Sources */,
+				FD1000000000000000000003 /* ImportView.swift in Sources */,
+				FD1000000000000000000004 /* ReadingView.swift in Sources */,
+				FD1000000000000000000009 /* ReadingInteractions.swift in Sources */,
+				FD1000000000000000000005 /* SentenceView.swift in Sources */,
+				FD1000000000000000000008 /* BookInfoView.swift in Sources */,
+				FD1000000000000000000007 /* WordCardView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		FD7000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_TESTABILITY = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		FD7000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		FD7000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 8;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jasonashton.jlang;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		FD7000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 8;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jasonashton.jlang;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		FD9000000000000000000001 /* Build configuration list for PBXProject "jlang" */ = {isa = XCConfigurationList; buildConfigurations = (FD7000000000000000000001 /* Debug */, FD7000000000000000000002 /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		FD9000000000000000000002 /* Build configuration list for PBXNativeTarget "jlang" */ = {isa = XCConfigurationList; buildConfigurations = (FD7000000000000000000003 /* Debug */, FD7000000000000000000004 /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		FD8000000000000000000001 /* XCLocalSwiftPackageReference "." */ = {isa = XCLocalSwiftPackageReference; relativePath = "."; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		FD8000000000000000000002 /* JlangReader */ = {isa = XCSwiftPackageProductDependency; package = FD8000000000000000000001 /* XCLocalSwiftPackageReference "." */; productName = JlangReader; };
+/* End XCSwiftPackageProductDependency section */
+
+	};
+	rootObject = FD6000000000000000000001 /* Project object */;
+}

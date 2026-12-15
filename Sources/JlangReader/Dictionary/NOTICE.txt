@@ -1,0 +1,16 @@
+Polish–English dictionary data © English Wiktionary contributors.
+Source and contributor histories: https://en.wiktionary.org/
+License: Creative Commons Attribution-ShareAlike 4.0 International
+https://creativecommons.org/licenses/by-sa/4.0/
+Wiktionary copyrights: https://en.wiktionary.org/wiki/Wiktionary:Copyrights
+
+Derived from the Kaikki Polish Wiktextract dataset,
+extracted October 30, 2026 from the October 1, 2026 enwiktionary dump.
+https://kaikki.org/dictionary/Polish/
+https://kaikki.org/dictionary/Polish/kaikki.org-dictionary-Polish.jsonl.gz
+
+jlang filters non-definition entries, shortens and deduplicates glosses,
+retains up to 24 per headword and part of speech, normalizes word forms, and
+builds a SQLite index.
+Regenerate with Scripts/build_dictionary.py using the source archive above.
+The adapted dictionary data is distributed under CC BY-SA 4.0.

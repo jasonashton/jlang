@@ -1,0 +1,282 @@
+import JlangReader
+import SwiftUI
+import Translation
+
+struct PaginatedReadingView: View {
+    let book: Book
+    let position: ReadingPosition
+    let showsPage: Bool
+    let isBusy: Bool
+    let wordMarks: [String: WordMark]
+    let glosses: [String: String]
+    let selectedWord: ReaderWord?
+    let move: (ReadingPosition, Range<Int>?) -> Void
+    let openWord: (ReaderWord) -> Void
+    let prepare: (ArraySlice<String>) async -> Void
+
+    @ScaledMetric(relativeTo: .title) private var sentenceFontSize = 32
+    @ScaledMetric(relativeTo: .body) private var pageFontSize = 22
+    @ScaledMetric(relativeTo: .footnote) private var footerHeight = 42
+    @ScaledMetric(relativeTo: .body) private var translationHeight = 96
+    @State private var pagination: Pagination?
+
+    private var chapter: Chapter { book.chapters[position.chapter] }
+
+    var body: some View {
+        if !showsPage, #available(iOS 18.0, *) {
+            SentenceTranslator(sentence: chapter.sentences[position.sentence]) { panel, toggle in
+                reader(translation: panel, toggleTranslation: toggle)
+            }
+            .id(position)
+        } else {
+            reader(translation: .hidden, toggleTranslation: nil)
+        }
+    }
+
+    private func reader(
+        translation: TranslationPanel, toggleTranslation: (() -> Void)?
+    ) -> some View {
+        GeometryReader { geometry in
+            let width = max(1, min(620, geometry.size.width - 48))
+            let textHeight = max(1, geometry.size.height - footerHeight - 32)
+            let typography = ReaderTypography(size: showsPage ? pageFontSize : sentenceFontSize, lineSpacing: showsPage ? 5 : 7)
+            let metric = PageMetric(chapter: position.chapter, width: width, height: textHeight, fontSize: pageFontSize)
+            let pages = pagination?.metric == metric ? pagination?.ranges : nil
+            let pageIndex = pages?.firstIndex { $0.contains(position.sentence) }
+            let page = pageIndex.flatMap { pages?[$0] }
+            let range = page ?? position.sentence..<(position.sentence + 1)
+
+            VStack(spacing: 0) {
+                GeometryReader { bodyGeometry in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            TappableReadingText(
+                                sentences: chapter.sentences[range],
+                                startingParagraphs: Set(chapter.paragraphStarts),
+                                typography: typography,
+                                wordMarks: wordMarks,
+                                glosses: glosses,
+                                selectedWord: selectedWord,
+                                openWord: openWord
+                            )
+                            .accessibilityIdentifier(showsPage ? "currentPage" : "currentSentence")
+
+                            if toggleTranslation != nil {
+                                translationSlot(translation)
+                            }
+                        }
+                        .frame(width: width)
+                        .padding(.vertical, 16)
+                        .frame(maxWidth: .infinity, minHeight: bodyGeometry.size.height,
+                               alignment: showsPage ? .top : .center)
+                    }
+                    .id(range.lowerBound)
+                    .scrollBounceBehavior(.basedOnSize)
+                }
+
+                VStack(spacing: 0) {
+                    if let toggleTranslation {
+                        Button(action: toggleTranslation) {
+                            Text(translation.buttonTitle)
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .padding(.horizontal, 18)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Paper.accent)
+                        .disabled(translation == .working)
+                        .accessibilityIdentifier("translateSentence")
+                    }
+
+                    Text(progress(pageIndex: pageIndex, pages: pages))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(Paper.secondary)
+                        .frame(maxWidth: .infinity, minHeight: footerHeight)
+                        .accessibilityIdentifier(showsPage ? "pagePosition" : "sentencePosition")
+                        .accessibilityAdjustableAction { direction in
+                            switch direction {
+                            case .increment: turn(forward: true, range: range, pages: pages, pageIndex: pageIndex)
+                            case .decrement: turn(forward: false, range: range, pages: pages, pageIndex: pageIndex)
+                            @unknown default: break
+                            }
+                        }
+                }
+                .background(Paper.surface)
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { gesture in
+                let width = gesture.translation.width
+                let height = gesture.translation.height
+                guard abs(width) > max(42, abs(height) * 1.3) else { return }
+                turn(forward: width < 0, range: range, pages: pages, pageIndex: pageIndex)
+            })
+            .task(id: metric) {
+                guard showsPage else { return }
+                pagination = Pagination(metric: metric, ranges: paginate(metric: metric, typography: typography))
+            }
+            .task(id: chapter.sentences[prefetchRange(for: range, pages: pages, pageIndex: pageIndex)]) {
+                await prepare(chapter.sentences[prefetchRange(for: range, pages: pages, pageIndex: pageIndex)])
+            }
+        }
+    }
+
+    private func translationSlot(_ panel: TranslationPanel) -> some View {
+        ScrollView {
+            if let text = panel.message {
+                Text(text)
+                    .font(.system(.body, design: .serif))
+                    .foregroundStyle(Paper.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("sentenceTranslation")
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: translationHeight)
+        .accessibilityHidden(panel == .hidden)
+    }
+
+    private func prefetchRange(
+        for range: Range<Int>, pages: [Range<Int>]?, pageIndex: Int?
+    ) -> Range<Int> {
+        if let pages, let pageIndex {
+            return pages[max(0, pageIndex - 1)].lowerBound..<pages[min(pageIndex + 1, pages.count - 1)].upperBound
+        }
+        return max(0, range.lowerBound - 1)..<min(chapter.sentences.count, range.upperBound + 3)
+    }
+
+    private func progress(pageIndex: Int?, pages: [Range<Int>]?) -> String {
+        if showsPage {
+            guard let pageIndex, let pages else { return "Page" }
+            return "Page \(pageIndex + 1) of \(pages.count)"
+        }
+        return "Sentence \(position.sentence + 1) of \(chapter.sentences.count)"
+    }
+
+    private func turn(forward: Bool, range: Range<Int>, pages: [Range<Int>]?, pageIndex: Int?) {
+        guard !isBusy, !showsPage || pageIndex != nil else { return }
+        let target: ReadingPosition?
+        if forward {
+            let last = ReadingPosition(chapter: position.chapter, sentence: range.upperBound - 1)
+            target = book.position(after: last)
+        } else if let pages, let pageIndex, pageIndex > 0 {
+            target = ReadingPosition(chapter: position.chapter, sentence: pages[pageIndex - 1].lowerBound)
+        } else {
+            target = book.position(before: ReadingPosition(chapter: position.chapter, sentence: range.lowerBound))
+        }
+        if let target { move(target, forward ? range : nil) }
+    }
+
+    private func paginate(metric: PageMetric, typography: ReaderTypography) -> [Range<Int>] {
+        let paragraphs = Set(chapter.paragraphStarts)
+        let count = chapter.sentences.count
+        var pages: [Range<Int>] = []
+        var start = 0
+        while start < count {
+            var end = start + 1
+            while end < count, typography.fits(
+                chapter.sentences[start...end], paragraphs: paragraphs, width: metric.width, height: metric.height
+            ) {
+                end += 1
+            }
+            pages.append(start..<end)
+            start = end
+        }
+        return pages
+    }
+
+    private struct PageMetric: Equatable {
+        let chapter: Int
+        let width: CGFloat
+        let height: CGFloat
+        let fontSize: CGFloat
+    }
+
+    private struct Pagination {
+        let metric: PageMetric
+        let ranges: [Range<Int>]
+    }
+}
+
+private enum TranslationPanel: Equatable {
+    case hidden
+    case working
+    case result(String)
+    case failed(String)
+
+    var message: String? {
+        switch self {
+        case .hidden: nil
+        case .working: "Translating…"
+        case .result(let text), .failed(let text): text
+        }
+    }
+
+    var buttonTitle: String {
+        switch self {
+        case .hidden: "Translate sentence"
+        case .working: "Translating…"
+        case .result: "Hide translation"
+        case .failed: "Retry translation"
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct SentenceTranslator<Content: View>: View {
+    let sentence: String
+    @ViewBuilder let content: (TranslationPanel, @escaping () -> Void) -> Content
+
+    @State private var panel = TranslationPanel.hidden
+    @State private var cached: String?
+    @State private var configuration: TranslationSession.Configuration?
+
+    private let source = Locale.Language(identifier: "pl")
+    private let target = Locale.Language(identifier: "en")
+
+    var body: some View {
+        content(panel, toggle)
+            .translationTask(configuration) { session in
+                guard panel == .working else { return }
+                do {
+                    let result = try await session.translate(sentence).targetText
+                    guard !Task.isCancelled else { return }
+                    cached = result
+                    panel = .result(result)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    switch error {
+                    case TranslationError.unsupportedSourceLanguage, TranslationError.unsupportedTargetLanguage,
+                         TranslationError.unsupportedLanguagePairing:
+                        panel = .failed("Polish–English translation is unavailable on this device.")
+                    default:
+                        panel = .failed("Translation couldn’t finish. Try again to download any missing languages.")
+                    }
+                }
+            }
+    }
+
+    private func toggle() {
+        switch panel {
+        case .result:
+            panel = .hidden
+        case .working:
+            return
+        case .hidden, .failed:
+            if let cached {
+                panel = .result(cached)
+                return
+            }
+            #if targetEnvironment(simulator)
+            panel = .failed("Sentence translation needs a physical iPhone.")
+            #else
+            panel = .working
+            if configuration == nil {
+                configuration = .init(source: source, target: target)
+            } else {
+                configuration?.invalidate()
+            }
+            #endif
+        }
+    }
+}

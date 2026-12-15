@@ -30,7 +30,23 @@ An occurrence of a **Word form** presented to the learner while reading.
 
 **Known word**
 
-A **Word form** the learner has marked as known.
+A **Word form** the learner has marked as learned.
+
+**Ignored word**
+
+A **Word form** the learner excludes from vocabulary practice, often because it is outside the language they are learning.
+
+**Learning word**
+
+A **Word form** the learner has marked for continued study.
+
+**Unencountered word**
+
+A **Word form** with no recorded **Encounter** or learner-set status.
+
+**Word card**
+
+The vocabulary details for a **Word form**, including its saved meaning and status when present.
 
 **Previously unknown word**
 

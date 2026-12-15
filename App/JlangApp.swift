@@ -1,0 +1,203 @@
+import JlangReader
+import SwiftUI
+
+@main
+struct JlangApp: App {
+    @State private var model = ReaderModel()
+
+    var body: some Scene {
+        WindowGroup {
+            ReaderRoot(model: model)
+        }
+    }
+}
+
+@Observable
+@MainActor
+final class ReaderModel {
+    private let store: LibraryStore
+    var books: [LibraryBook] = []
+    var session: ReadingSession?
+    var isReady = false
+    var isBusy = false
+    var errorMessage: String?
+    private var metadataAttempts: Set<String> = []
+    private(set) var metadataInProgress: Set<String> = []
+
+    init() {
+        store = LibraryStore(directory: URL.applicationSupportDirectory.appending(path: "jlang", directoryHint: .isDirectory))
+    }
+
+    func start() async {
+        guard !isReady else { return }
+        do {
+            books = try await store.books()
+            session = try await store.resume()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isReady = true
+        if let book = session?.entry ?? books.first(where: { !$0.hasCover || $0.author == nil }) {
+            lookUpMetadataIfNeeded(for: book)
+        }
+    }
+
+    func importBook(_ url: URL) async throws {
+        isBusy = true
+        defer { isBusy = false }
+        session = try await store.importBook(from: url)
+        books = try await store.books()
+        if let book = session?.entry { lookUpMetadataIfNeeded(for: book) }
+    }
+
+    func open(_ book: LibraryBook) async {
+        await update {
+            session = try await store.open(book.id)
+            books = try await store.books()
+            if let book = session?.entry { lookUpMetadataIfNeeded(for: book) }
+        }
+    }
+
+    func move(to position: ReadingPosition, passing sentences: Range<Int>?) async {
+        await update { session = try await store.move(to: position, passing: sentences) }
+    }
+
+    func close() async {
+        await update {
+            try await store.closeBook()
+            books = try await store.books()
+            session = nil
+        }
+    }
+
+    func coverURL(for book: LibraryBook) -> URL? {
+        store.coverURL(for: book)
+    }
+
+    func details(for book: LibraryBook) async throws -> BookDetails {
+        let details = try await store.details(for: book.id)
+        books = try await store.books()
+        return details
+    }
+
+    func fetchMetadata(for book: LibraryBook) async throws -> Bool {
+        guard metadataInProgress.insert(book.id).inserted else { return false }
+        defer { metadataInProgress.remove(book.id) }
+        let details = try await details(for: book)
+        guard let match = try await BookMetadataLookup.find(for: details.entry, isbn: details.isbn) else {
+            return false
+        }
+        try await store.addMetadata(match, to: book.id)
+        books = try await store.books()
+        return true
+    }
+
+    func prepareVocabulary(for spellings: Set<String>) async throws -> [String: ReadingVocabulary] {
+        async let definitions = Task.detached(priority: .userInitiated) {
+            PolishDictionary.meanings(forSpellings: spellings)
+        }.value
+        let cards = try await store.wordCards(forSpellings: spellings)
+        let meanings = await definitions
+        return Dictionary(uniqueKeysWithValues: cards.map { spelling, card in
+            (spelling, ReadingVocabulary(card: card, meanings: meanings[spelling] ?? []))
+        })
+    }
+
+    func saveWordCard(_ card: WordCard, for word: String) async throws -> WordCard {
+        try await store.saveWordCard(card, for: word)
+    }
+
+    private func lookUpMetadataIfNeeded(for book: LibraryBook) {
+        guard !book.hasCover || book.author == nil, metadataAttempts.insert(book.id).inserted else { return }
+        Task { _ = try? await fetchMetadata(for: book) }
+    }
+
+    private func update(_ action: () async throws -> Void) async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await action()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private struct ReaderRoot: View {
+    @Bindable var model: ReaderModel
+    @State private var showsImport = false
+    @State private var infoBook: LibraryBook?
+
+    var body: some View {
+        Group {
+            if let session = model.session {
+                ReadingView(
+                    session: session,
+                    isBusy: model.isBusy,
+                    showLibrary: { Task { await model.close() } },
+                    showInfo: { infoBook = session.entry },
+                    move: { position, sentences in Task { await model.move(to: position, passing: sentences) } },
+                    loadVocabulary: model.prepareVocabulary(for:),
+                    saveWordCard: model.saveWordCard(_:for:)
+                )
+            } else if model.isReady {
+                LibraryView(
+                    books: model.books,
+                    coverURL: model.coverURL(for:),
+                    open: { book in Task { await model.open(book) } },
+                    showInfo: { infoBook = $0 },
+                    showImport: { showsImport = true }
+                )
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Paper.background.ignoresSafeArea())
+        .foregroundStyle(Paper.ink)
+        .tint(Paper.accent)
+        .sheet(isPresented: $showsImport) {
+            ImportView { url in
+                try await model.importBook(url)
+                showsImport = false
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $infoBook) { book in
+            BookInfoView(book: book, model: model)
+        }
+        .alert("jlang", isPresented: Binding(
+            get: { model.errorMessage != nil },
+            set: { if !$0 { model.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { model.errorMessage = nil }
+        } message: {
+            Text(model.errorMessage ?? "")
+        }
+        .task { await model.start() }
+    }
+}
+
+enum Paper {
+    static let background = adaptive(light: 0xF7F4ED, dark: 0x191817)
+    static let surface = adaptive(light: 0xEFEBE2, dark: 0x252320)
+    static let ink = adaptive(light: 0x24211D, dark: 0xF0EBE3)
+    static let secondary = adaptive(light: 0x625C53, dark: 0xBCB3A7)
+    static let accent = adaptive(light: 0x80512D, dark: 0xE7B98B)
+    static let accentInk = adaptive(light: 0xFFFFFF, dark: 0x231A12)
+    static let rule = adaptive(light: 0xD7CFC1, dark: 0x514A42)
+    static let unknownWord = adaptive(light: 0xEAD7B4, dark: 0x544032)
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { trait in
+            let value = trait.userInterfaceStyle == .dark ? dark : light
+            return UIColor(
+                red: CGFloat((value >> 16) & 255) / 255,
+                green: CGFloat((value >> 8) & 255) / 255,
+                blue: CGFloat(value & 255) / 255,
+                alpha: 1
+            )
+        })
+    }
+}

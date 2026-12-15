@@ -1,0 +1,266 @@
+import Foundation
+import JlangReader
+import XCTest
+import ZIPFoundation
+
+final class ReaderTests: XCTestCase {
+    func testImportSpineAndResumeAfterRelaunch() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = try writeBook(to: directory)
+        let library = directory.appendingPathComponent("library")
+        let store = LibraryStore(directory: library)
+
+        let opened = try await store.importBook(from: source)
+        XCTAssertEqual(opened.book.title, "Podróż")
+        XCTAssertEqual(opened.book.author, "Autor")
+        XCTAssertEqual(opened.book.chapters.map(\.id), ["chapter1", "chapter2"])
+        let firstChapter = opened.book.chapters[0]
+        XCTAssertEqual(firstChapter.title, "Początek")
+        XCTAssertEqual(firstChapter.sentences, ["Początek", "Zażółć gęślą jaźń.", "Potem odpocznij!", "To koniec."])
+        XCTAssertEqual(firstChapter.paragraphStarts, [0, 1, 3])
+        XCTAssertEqual(Array(firstChapter.sentences(inParagraph: 1)), ["Zażółć gęślą jaźń.", "Potem odpocznij!"])
+        XCTAssertEqual(opened.book.position(after: ReadingPosition(chapter: 0, sentence: 3)), ReadingPosition(chapter: 1))
+        XCTAssertEqual(opened.book.position(before: ReadingPosition(chapter: 1)), ReadingPosition(chapter: 0, sentence: 3))
+        XCTAssertNotNil(store.coverURL(for: opened.entry))
+
+        let target = ReadingPosition(chapter: 1, sentence: 1)
+        let moved = try await store.move(to: target)
+        XCTAssertEqual(moved.entry.sentenceNumber, 6)
+        let relaunched = LibraryStore(directory: library)
+        let resumed = try await relaunched.resume()
+        XCTAssertEqual(resumed?.entry.position, target)
+        XCTAssertEqual(resumed?.book.chapters[1].sentences[1], "Wracamy.")
+
+        let duplicate = try await relaunched.importBook(from: source)
+        let books = try await relaunched.books()
+        XCTAssertEqual(duplicate.entry.position, target)
+        XCTAssertEqual(books.count, 1)
+        try await relaunched.closeBook()
+        let libraryRelaunch = LibraryStore(directory: library)
+        let active = try await libraryRelaunch.resume()
+        XCTAssertNil(active)
+        let reopened = try await libraryRelaunch.open(opened.entry.id)
+        XCTAssertEqual(reopened.entry.position, target)
+    }
+
+    func testInvalidEPUBDoesNotAddABook() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("invalid.epub")
+        try Data("Not a ZIP archive".utf8).write(to: source)
+        let store = LibraryStore(directory: directory.appendingPathComponent("library"))
+
+        do {
+            _ = try await store.importBook(from: source)
+            XCTFail("An invalid EPUB should fail")
+        } catch let error as EPUBError {
+            guard case .invalidArchive = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        let books = try await store.books()
+        XCTAssertTrue(books.isEmpty)
+    }
+
+    func testNavigationAnchorsSplitChaptersWithoutMovingAnExistingBookmark() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = directory.appendingPathComponent("library")
+        let source = try writeBook(to: directory, addNavigation: true)
+        let store = LibraryStore(directory: library)
+        let opened = try await store.importBook(from: source)
+        XCTAssertEqual(opened.book.chapters.prefix(2).map(\.title), ["Rozdział pierwszy", "Rozdział drugi"])
+        let target = ReadingPosition(chapter: 1)
+        let moved = try await store.move(to: target)
+        XCTAssertEqual(moved.entry.sentenceNumber, 4)
+
+        let textURL = library.appendingPathComponent(opened.entry.id).appendingPathComponent("text.json")
+        var text = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: textURL)) as? [String: Any])
+        text.removeValue(forKey: "includesNavigation")
+        var chapters = try XCTUnwrap(text["chapters"] as? [[String: Any]])
+        chapters[0]["sentences"] = opened.book.chapters[0].sentences + opened.book.chapters[1].sentences
+        chapters[0]["paragraphStarts"] = [0, 1, 3]
+        chapters.remove(at: 1)
+        text["chapters"] = chapters
+        try JSONSerialization.data(withJSONObject: text).write(to: textURL)
+
+        let indexURL = library.appendingPathComponent("library.json")
+        var index = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: indexURL)) as? [String: Any])
+        var entries = try XCTUnwrap(index["entries"] as? [[String: Any]])
+        entries[0]["position"] = ["chapter": 0, "sentence": 3]
+        index["entries"] = entries
+        try JSONSerialization.data(withJSONObject: index).write(to: indexURL)
+
+        let reopenedStore = LibraryStore(directory: library)
+        let resumed = try await reopenedStore.resume()
+        let result = try XCTUnwrap(resumed)
+        XCTAssertEqual(result.entry.position, target)
+        XCTAssertEqual(result.book.chapters[target.chapter].sentences[target.sentence], "To koniec.")
+        let details = try await reopenedStore.details(for: opened.entry.id)
+        XCTAssertEqual(details.chapterTitle, "Rozdział drugi")
+        XCTAssertEqual(details.chapterSentenceCount, 1)
+    }
+
+    func testWordCardsKeepInflectionsSeparateAndSurviveRelaunch() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let text = "„Pies i psa” — biało-czerwony."
+        XCTAssertEqual(WordForms.ranges(in: text).map { String(text[$0]) }, ["Pies", "i", "psa", "biało-czerwony"])
+        let store = LibraryStore(directory: directory)
+        let saved = WordCard(meaning: "dog", status: .learned)
+        try await store.saveWordCard(saved, for: "Pies")
+        try await store.saveWordCard(WordCard(status: .learning), for: "Koty")
+        let reopened = LibraryStore(directory: directory)
+        let same = try await reopened.wordCard(for: "pies")
+        let different = try await reopened.wordCard(for: "psa")
+        XCTAssertEqual(same, saved)
+        XCTAssertEqual(different, WordCard())
+        let newlyKnown = try await reopened.saveWordCard(WordCard(status: .learned), for: "koty")
+        let persisted = try await LibraryStore(directory: directory).wordCard(for: "Koty")
+        XCTAssertEqual(newlyKnown.status, .learned)
+        XCTAssertEqual(newlyKnown.wasLearning, true)
+        XCTAssertEqual(persisted, newlyKnown)
+    }
+
+    func testLegacyStatusesAndEncounteredForms() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"początek":{"meaning":"beginning","status":"known"},"gęślą":{"meaning":"instrument","status":"unknown"}}"#.utf8)
+            .write(to: directory.appendingPathComponent("word-cards.json"))
+        let source = try writeBook(to: directory)
+        let store = LibraryStore(directory: directory)
+        _ = try await store.importBook(from: source)
+        let legacyKnown = try await store.wordCard(for: "Początek")
+        let legacyUnknown = try await store.wordCard(for: "gęślą")
+        let unseen = try await store.wordCard(for: "zażółć")
+        XCTAssertEqual(legacyKnown, WordCard(meaning: "beginning", status: .learned))
+        XCTAssertEqual(legacyUnknown, WordCard(meaning: "instrument", status: .encountered))
+        XCTAssertEqual(unseen.status, .unencountered)
+
+        _ = try await store.move(to: ReadingPosition(sentence: 2), passing: 0..<2)
+        let reopened = LibraryStore(directory: directory)
+        let seen = try await reopened.wordCard(for: "Zażółć")
+        let notPassed = try await reopened.wordCard(for: "Potem")
+        XCTAssertEqual(seen.status, .encountered)
+        XCTAssertEqual(notPassed.status, .unencountered)
+        try await reopened.saveWordCard(WordCard(status: .ignored), for: "zażółć")
+        let ignored = try await reopened.wordCard(for: "Zażółć")
+        XCTAssertEqual(ignored.status, .ignored)
+    }
+
+    func testOfflineDictionaryFindsInflectedForms() {
+        let meanings = PolishDictionary.meanings(for: "psa")
+        XCTAssertTrue(meanings.contains { $0.headword == "pies" && $0.gloss.localizedCaseInsensitiveContains("dog") })
+        XCTAssertTrue(PolishDictionary.meanings(for: "przełożył").contains { $0.gloss.contains("to translate") })
+    }
+
+    func testHoldGlossUsesSavedMeaningAndSkipsAmbiguousOrKnownWords() {
+        let lookup = PolishDictionary.meanings(forSpellings: ["psa", "piec", "no-match-xyz"])
+        let dog = lookup["psa"] ?? []
+        let ambiguous = lookup["piec"] ?? []
+        XCTAssertGreaterThan(ambiguous.count, 1)
+        XCTAssertEqual(lookup["no-match-xyz"], [])
+        XCTAssertNotNil(ReadingVocabulary(card: WordCard(), meanings: dog).wordGloss)
+        XCTAssertNil(ReadingVocabulary(card: WordCard(), meanings: ambiguous).wordGloss)
+        XCTAssertEqual(ReadingVocabulary(card: WordCard(meaning: " a  dog "), meanings: dog).wordGloss, "a dog")
+        for state in [WordCard.Status.learned, .ignored] {
+            XCTAssertNil(ReadingVocabulary(card: WordCard(meaning: "dog", status: state), meanings: dog).wordGloss)
+        }
+    }
+
+    func testSuppliedEPUBs() async throws {
+        guard let path = ProcessInfo.processInfo.environment["JLANG_TEST_EPUBS"] else {
+            throw XCTSkip("Set JLANG_TEST_EPUBS to validate local EPUBs.")
+        }
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let roots = try FileManager.default.contentsOfDirectory(
+            at: URL(fileURLWithPath: path, isDirectory: true),
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ).filter { $0.pathExtension.lowercased() == "epub" }
+        XCTAssertFalse(roots.isEmpty)
+        let store = LibraryStore(directory: directory.appendingPathComponent("library"))
+        for root in roots {
+            let session = try await store.importBook(from: root)
+            XCTAssertGreaterThan(session.book.sentenceCount, 100)
+            XCTAssertTrue(session.book.chapters.allSatisfy { !$0.sentences.isEmpty })
+            XCTAssertFalse(session.entry.title.isEmpty)
+            let chapterIndex = session.book.chapters.count / 2
+            let chapter = session.book.chapters[chapterIndex]
+            let target = ReadingPosition(chapter: chapterIndex, sentence: chapter.sentences.count / 2)
+            _ = try await store.move(to: target)
+            let restarted = LibraryStore(directory: directory.appendingPathComponent("library"))
+            let restored = try await restarted.resume()
+            XCTAssertEqual(restored?.entry.position, target)
+            XCTAssertEqual(restored?.book.chapters[target.chapter].sentences[target.sentence], chapter.sentences[target.sentence])
+        }
+        let books = try await store.books()
+        XCTAssertEqual(books.count, roots.count)
+    }
+
+    private func makeDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func writeBook(to directory: URL, addNavigation: Bool = false) throws -> URL {
+        let url = directory.appendingPathComponent("sample.epub")
+        let archive = try Archive(url: url, accessMode: .create)
+        var files = [
+            "META-INF/container.xml": """
+                <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                </container>
+                """,
+            "OPS/content.opf": """
+                <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+                  <metadata><dc:title>Podróż</dc:title><dc:creator>Autor</dc:creator></metadata>
+                  <manifest>
+                    <item id="chapter2" href="text/second.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="chapter1" href="text/pierwszy%20rozdzial.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="cover" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+                  </manifest>
+                  <spine><itemref idref="chapter1"/><itemref idref="chapter2"/></spine>
+                </package>
+                """,
+            "OPS/text/pierwszy rozdzial.xhtml": """
+                <html xmlns="http://www.w3.org/1999/xhtml">
+                  <head><title>Ignore this text</title></head>
+                  <body><h1>Początek</h1>
+                    <p>Zażółć&nbsp;<em>gęślą</em> jaźń. Potem odpocznij!</p>
+                    <p id="second">To koniec.</p>
+                  </body>
+                </html>
+                """,
+            "OPS/text/second.xhtml": """
+                <html xmlns="http://www.w3.org/1999/xhtml">
+                  <body><p>Nadchodzi noc. Wracamy.</p></body>
+                </html>
+                """,
+            "OPS/cover.jpg": "cover bytes"
+        ]
+        if addNavigation {
+            files["OPS/content.opf"] = files["OPS/content.opf"]?
+                .replacingOccurrences(of: "</manifest>", with: """
+                    <item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                    </manifest>
+                    """)
+                .replacingOccurrences(of: "<spine>", with: #"<spine toc="toc">"#)
+            files["OPS/toc.ncx"] = """
+                <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
+                  <navPoint><navLabel><text>Rozdział pierwszy</text></navLabel><content src="text/pierwszy%20rozdzial.xhtml"/></navPoint>
+                  <navPoint><navLabel><text>Rozdział drugi</text></navLabel><content src="text/pierwszy%20rozdzial.xhtml#second"/></navPoint>
+                </navMap></ncx>
+                """
+        }
+
+        for (name, contents) in files {
+            let data = Data(contents.utf8)
+            try archive.addEntry(with: name, type: .file, uncompressedSize: Int64(data.count), compressionMethod: .deflate) { position, size in
+                data.subdata(in: Int(position)..<(Int(position) + size))
+            }
+        }
+        return url
+    }
+}

@@ -1,0 +1,531 @@
+import JlangReader
+import SwiftUI
+
+private extension NSAttributedString.Key {
+    static let readerWord = Self("jlang.readerWord")
+}
+
+struct ReaderWord: Identifiable {
+    let id = UUID()
+    let form: String
+    let anchor: CGRect
+    let textViewID: UUID
+    let range: NSRange
+}
+
+enum WordMark: Equatable {
+    case unknown, learning, previouslyLearning, plain
+
+    init?(card: WordCard) {
+        switch card.status {
+        case .unencountered, .encountered: return nil
+        case .ignored: self = .plain
+        case .learning: self = .learning
+        case .learned: self = card.wasLearning == true ? .previouslyLearning : .plain
+        }
+    }
+}
+
+struct ReaderTypography: Equatable {
+    let size: CGFloat
+    let lineSpacing: CGFloat
+
+    private var attributes: [NSAttributedString.Key: Any] {
+        let base = UIFont.systemFont(ofSize: size).fontDescriptor
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = lineSpacing
+        style.paragraphSpacing = 14
+        return [
+            .font: UIFont(descriptor: base.withDesign(.serif) ?? base, size: size),
+            .paragraphStyle: style,
+            .foregroundColor: UIColor(Paper.ink)
+        ]
+    }
+
+    func text(
+        from sentences: ArraySlice<String>, startingParagraphs: Set<Int>, highlighted: Int? = nil,
+        withWords: Bool
+    ) -> NSAttributedString {
+        let text = NSMutableAttributedString()
+        let attributes = self.attributes
+        for index in sentences.indices {
+            if index != sentences.startIndex {
+                let separator = startingParagraphs.contains(index) ? "\n" : " "
+                text.append(NSAttributedString(string: separator, attributes: attributes))
+            }
+            let sentence = sentences[index]
+            let fragment = NSMutableAttributedString(string: sentence, attributes: attributes)
+            if highlighted == index {
+                fragment.addAttribute(.backgroundColor, value: UIColor(Paper.accent).withAlphaComponent(0.12),
+                                      range: NSRange(location: 0, length: fragment.length))
+            }
+            if withWords {
+                for range in WordForms.ranges(in: sentence) {
+                    fragment.addAttribute(.readerWord, value: String(sentence[range]), range: NSRange(range, in: sentence))
+                }
+            }
+            text.append(fragment)
+        }
+        return text
+    }
+
+    func fits(_ sentences: ArraySlice<String>, paragraphs: Set<Int>, width: CGFloat, height: CGFloat) -> Bool {
+        let text = self.text(from: sentences, startingParagraphs: paragraphs, withWords: false)
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        return ceil(manager.usedRect(for: container).height) <= height
+    }
+}
+
+struct TappableReadingText: UIViewRepresentable {
+    let sentences: ArraySlice<String>
+    var startingParagraphs: Set<Int> = []
+    var highlighted: Int?
+    let typography: ReaderTypography
+    var wordMarks: [String: WordMark] = [:]
+    var glosses: [String: String] = [:]
+    var selectedWord: ReaderWord?
+    let openWord: (ReaderWord) -> Void
+
+    func makeUIView(context: Context) -> ReaderTextContainer {
+        let storage = NSTextStorage()
+        let layout = GlossLayoutManager()
+        let container = NSTextContainer()
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let view = ReaderTextView(frame: .zero, textContainer: container)
+        view.retainedStorage = storage
+        view.isEditable = false
+        view.isSelectable = false
+        view.accessibilityElementsHidden = true
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.adjustsFontForContentSizeCategory = false
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return ReaderTextContainer(reader: view)
+    }
+
+    func updateUIView(_ container: ReaderTextContainer, context: Context) {
+        let view = container.reader
+        view.openWord = openWord
+        let coordinator = context.coordinator
+        let content = TextContent(sentences: sentences, startingParagraphs: startingParagraphs,
+                                  highlighted: highlighted, typography: typography)
+        let textChanged = coordinator.content != content
+        if textChanged {
+            coordinator.content = content
+            view.attributedText = typography.text(
+                from: sentences, startingParagraphs: startingParagraphs, highlighted: highlighted, withWords: true
+            )
+            let storage = view.textStorage
+            coordinator.words.removeAll(keepingCapacity: true)
+            var elements = [ReaderTextElement(container: container, text: storage.string)]
+            storage.enumerateAttribute(.readerWord, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                guard let form = value as? String else { return }
+                coordinator.words.append(.init(
+                    key: WordForms.key(for: form), range: range,
+                    background: storage.attribute(.backgroundColor, at: range.location, effectiveRange: nil) as? UIColor
+                ))
+                elements.append(ReaderTextElement(container: container, text: form, range: range))
+            }
+            container.accessibilityElements = elements
+        }
+
+        if textChanged || coordinator.wordMarks != wordMarks {
+            let storage = view.textStorage
+            storage.beginEditing()
+            for word in coordinator.words {
+                let mark = wordMarks[word.key, default: .unknown]
+                guard textChanged || mark != coordinator.wordMarks[word.key, default: .unknown] else { continue }
+
+                let background = mark == .unknown ? UIColor(Paper.unknownWord) : word.background
+                if let background {
+                    storage.addAttribute(.backgroundColor, value: background, range: word.range)
+                } else {
+                    storage.removeAttribute(.backgroundColor, range: word.range)
+                }
+
+                switch mark {
+                case .learning, .previouslyLearning:
+                    let style: NSUnderlineStyle = mark == .learning ? .thick : [.single, .patternDot]
+                    storage.addAttributes([.underlineStyle: style.rawValue, .underlineColor: UIColor(Paper.accent)],
+                                          range: word.range)
+                case .unknown, .plain:
+                    storage.removeAttribute(.underlineStyle, range: word.range)
+                    storage.removeAttribute(.underlineColor, range: word.range)
+                }
+            }
+            storage.endEditing()
+            coordinator.wordMarks = wordMarks
+        }
+
+        let layout = view.layoutManager as? GlossLayoutManager
+        layout?.selectWord(selectedWord?.textViewID == view.id ? selectedWord?.range : nil)
+
+        if textChanged || coordinator.glosses != glosses {
+            coordinator.glosses = glosses
+            layout?.replacements = glosses.isEmpty ? [] : coordinator.words.compactMap { word in
+                glosses[word.key].map { .init(characters: word.range, text: $0) }
+            }
+            layout?.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: view.textStorage.length))
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ReaderTextContainer, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0 else { return nil }
+        let size = uiView.reader.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(size.height))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    struct TextContent: Equatable {
+        let sentences: ArraySlice<String>
+        let startingParagraphs: Set<Int>
+        let highlighted: Int?
+        let typography: ReaderTypography
+    }
+
+    final class Coordinator {
+        struct WordRun {
+            let key: String
+            let range: NSRange
+            let background: UIColor?
+        }
+
+        var content: TextContent?
+        var words: [WordRun] = []
+        var wordMarks: [String: WordMark] = [:]
+        var glosses: [String: String] = [:]
+    }
+}
+
+final class ReaderTextContainer: UIView {
+    let reader: ReaderTextView
+
+    init(reader: ReaderTextView) {
+        self.reader = reader
+        super.init(frame: .zero)
+        addSubview(reader)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        reader.frame = bounds
+    }
+}
+
+final class ReaderTextView: UITextView {
+    let id = UUID()
+    var retainedStorage: NSTextStorage?
+    var openWord: ((ReaderWord) -> Void)?
+
+    @discardableResult
+    func activate(at point: CGPoint) -> Bool {
+        let manager = layoutManager
+        manager.ensureLayout(for: textContainer)
+        let index = manager.characterIndex(for: point, in: textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+        guard index < textStorage.length else { return false }
+        var range = NSRange()
+        let value = textStorage.attribute(.readerWord, at: index, effectiveRange: &range)
+        guard let form = value as? String, bounds(for: range).insetBy(dx: -1, dy: -1).contains(point) else {
+            return false
+        }
+        activate(form: form, at: range)
+        return true
+    }
+
+    func activate(form: String, at range: NSRange) {
+        openWord?(ReaderWord(form: form, anchor: convert(bounds(for: range), to: nil), textViewID: id, range: range))
+    }
+
+    fileprivate func bounds(for range: NSRange) -> CGRect {
+        let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        return layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+    }
+}
+
+private final class ReaderTextElement: UIAccessibilityElement {
+    private weak var reader: ReaderTextView?
+    private let range: NSRange?
+    private let text: String
+
+    init(container: ReaderTextContainer, text: String, range: NSRange? = nil) {
+        reader = container.reader
+        self.text = text
+        self.range = range
+        super.init(accessibilityContainer: container)
+        accessibilityLabel = text
+        accessibilityTraits = range == nil ? .staticText : .link
+    }
+
+    override var accessibilityFrameInContainerSpace: CGRect {
+        get {
+            guard let reader else { return .zero }
+            guard let range else { return reader.bounds }
+            guard NSMaxRange(range) <= reader.textStorage.length else { return .zero }
+            return reader.bounds(for: range)
+        }
+        set { super.accessibilityFrameInContainerSpace = newValue }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let reader, let range, NSMaxRange(range) <= reader.textStorage.length,
+              reader.textStorage.attribute(.readerWord, at: range.location, effectiveRange: nil) as? String == text
+        else { return false }
+        reader.activate(form: text, at: range)
+        return true
+    }
+}
+
+private final class GlossLayoutManager: NSLayoutManager {
+    struct Replacement {
+        let characters: NSRange
+        let text: String
+    }
+
+    var replacements: [Replacement] = []
+    private var selectedWord: NSRange?
+
+    func selectWord(_ range: NSRange?) {
+        guard selectedWord != range else { return }
+        let previous = selectedWord
+        selectedWord = range
+        let length = textStorage?.length ?? 0
+        for word in [previous, range].compactMap({ $0 }) where NSMaxRange(word) <= length {
+            invalidateDisplay(forCharacterRange: word)
+        }
+    }
+
+    override func drawBackground(forGlyphRange range: NSRange, at origin: CGPoint) {
+        super.drawBackground(forGlyphRange: range, at: origin)
+        guard let selectedWord, let length = textStorage?.length, NSMaxRange(selectedWord) <= length,
+              let container = textContainers.first else { return }
+        let wordGlyphs = glyphRange(forCharacterRange: selectedWord, actualCharacterRange: nil)
+        let visibleGlyphs = NSIntersectionRange(range, wordGlyphs)
+        guard visibleGlyphs.length > 0 else { return }
+
+        UIColor(Paper.accent).setStroke()
+        enumerateEnclosingRects(forGlyphRange: visibleGlyphs,
+                                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                in: container) { rect, _ in
+            let outline = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0.75, dy: 0.75)
+            let path = UIBezierPath(roundedRect: outline, cornerRadius: 4)
+            path.lineWidth = 1.5
+            path.stroke()
+        }
+    }
+
+    override func drawGlyphs(forGlyphRange range: NSRange, at origin: CGPoint) {
+        guard !replacements.isEmpty, let container = textContainers.first, let storage = textStorage else {
+            super.drawGlyphs(forGlyphRange: range, at: origin)
+            return
+        }
+
+        var nextGlyph = range.location
+        for item in replacements {
+            let glyphs = glyphRange(forCharacterRange: item.characters, actualCharacterRange: nil)
+            guard glyphs.length > 0, glyphs.location >= nextGlyph, NSMaxRange(glyphs) <= NSMaxRange(range),
+                  lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+                    == lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil).minY,
+                  let original = storage.attribute(.font, at: item.characters.location, effectiveRange: nil) as? UIFont else { continue }
+            let rect = boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
+            let baseSize = max(11, original.pointSize * 0.72)
+            let descriptor = original.fontDescriptor.withSymbolicTraits(.traitItalic)
+            func attributes(size: CGFloat) -> [NSAttributedString.Key: Any] {
+                let font = descriptor.map { UIFont(descriptor: $0, size: size) } ?? UIFont.italicSystemFont(ofSize: size)
+                return [.font: font, .foregroundColor: UIColor(Paper.ink)]
+            }
+
+            let gloss = item.text as NSString
+            let initial = gloss.size(withAttributes: attributes(size: baseSize))
+            guard initial.width > 0 else { continue }
+            let pointSize = min(baseSize, baseSize * max(0, rect.width - 1) / initial.width)
+            guard pointSize >= 11 else { continue }
+            let style = attributes(size: pointSize)
+            let size = gloss.size(withAttributes: style)
+            if nextGlyph < glyphs.location {
+                super.drawGlyphs(forGlyphRange: NSRange(location: nextGlyph, length: glyphs.location - nextGlyph), at: origin)
+            }
+            gloss.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), withAttributes: style)
+            nextGlyph = NSMaxRange(glyphs)
+        }
+
+        if nextGlyph < NSMaxRange(range) {
+            super.drawGlyphs(forGlyphRange: NSRange(location: nextGlyph, length: NSMaxRange(range) - nextGlyph), at: origin)
+        }
+    }
+}
+
+struct WordCardView: View {
+    let word: ReaderWord
+    let lookup: ReadingVocabulary?
+    let lookupError: String?
+    let save: (WordCard, String) async throws -> Void
+    let close: () -> Void
+
+    @State private var errorMessage: String?
+    @State private var isSaving = false
+    @State private var editingMeaning = false
+    @State private var showsAllMeanings = false
+    @State private var draft = ""
+
+    private var card: WordCard? { lookup?.card }
+    private var meanings: [DictionaryMeaning] { lookup?.meanings ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(word.form)
+                    .font(.system(.headline, design: .serif))
+                    .accessibilityIdentifier("wordCardForm")
+                Spacer(minLength: 8)
+                if let card {
+                    Button {
+                        draft = card.meaning
+                        editingMeaning = true
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("Edit meaning")
+                }
+            }
+
+            if let card {
+                if !card.meaning.isEmpty {
+                    Text(card.meaning).font(.subheadline)
+                } else if !meanings.isEmpty {
+                    if showsAllMeanings {
+                        ScrollView {
+                            meaningList(expanded: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(height: 150)
+                    } else {
+                        meaningList(expanded: false)
+                    }
+                    HStack(alignment: .top) {
+                        if let url = attributionURL {
+                            Link("Wiktionary · CC BY-SA 4.0", destination: url)
+                        }
+                        Spacer(minLength: 5)
+                        if meanings.count > 2 || meanings.contains(where: { $0.gloss.split(separator: "\n").count > 2 }) {
+                            Button(showsAllMeanings ? "Fewer meanings" : "More meanings") {
+                                showsAllMeanings.toggle()
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Paper.accent)
+                        }
+                    }
+                    .font(.caption2)
+                } else {
+                    Text("No dictionary meaning found.")
+                        .font(.subheadline)
+                        .foregroundStyle(Paper.secondary)
+                }
+
+                HStack(spacing: 8) {
+                    statusButton("Ignored", icon: "nosign", status: .ignored, current: card)
+                    statusButton("Learning", icon: "book", status: .learning, current: card)
+                    statusButton("Known", icon: "checkmark", status: .learned, current: card)
+                }
+                .disabled(isSaving)
+            } else if lookupError == nil {
+                Text("Looking up…")
+                    .font(.subheadline)
+                    .foregroundStyle(Paper.secondary)
+            }
+
+            if let errorMessage = errorMessage ?? lookupError {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(Paper.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(Paper.ink)
+        .tint(Paper.accent)
+        .accessibilityIdentifier("wordCard")
+        .alert("Edit meaning", isPresented: $editingMeaning) {
+            TextField("Meaning", text: $draft)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                guard var card else { return }
+                card.meaning = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                persist(card, dismiss: false)
+            }
+        }
+    }
+
+    private var attributionURL: URL? {
+        guard let headword = meanings.first?.headword else { return nil }
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "en.wiktionary.org"
+        url.path = "/wiki/\(headword)"
+        url.fragment = "Polish"
+        return url.url
+    }
+
+    private func meaningList(expanded: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(meanings.prefix(expanded ? meanings.count : 2)) { meaning in
+                VStack(alignment: .leading, spacing: 2) {
+                    let glosses = meaning.gloss.split(separator: "\n")
+                    Text(glosses.prefix(expanded ? glosses.count : 2).joined(separator: " · "))
+                        .font(.subheadline)
+                        .lineLimit(expanded ? nil : 3)
+                    if meanings.count > 1 || WordForms.key(for: word.form) != WordForms.key(for: meaning.headword) {
+                        Text("\(meaning.headword) · \(meaning.partOfSpeech)")
+                            .font(.caption2)
+                            .foregroundStyle(Paper.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func statusButton(_ label: String, icon: String, status: WordCard.Status, current: WordCard) -> some View {
+        let selected = current.status == status
+        return Button {
+            var updated = current
+            updated.status = status
+            persist(updated, dismiss: true)
+        } label: {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .foregroundStyle(selected ? Paper.accentInk : Paper.ink)
+                .background(selected ? Paper.accent : Paper.surface, in: Circle())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func persist(_ updated: WordCard, dismiss: Bool) {
+        guard !isSaving else { return }
+        isSaving = true
+        errorMessage = nil
+        Task {
+            defer { isSaving = false }
+            do {
+                try await save(updated, word.form)
+                if dismiss { close() }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
