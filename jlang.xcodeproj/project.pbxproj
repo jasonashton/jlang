@@ -16,6 +16,7 @@
 		FD1000000000000000000008 /* BookInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000008 /* BookInfoView.swift */; };
 		FD1000000000000000000009 /* ReadingInteractions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000009 /* ReadingInteractions.swift */; };
 		FD100000000000000000000A /* StatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000A /* StatsView.swift */; };
+		FD100000000000000000000B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000B /* SettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -29,6 +30,7 @@
 		FD2000000000000000000008 /* BookInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookInfoView.swift; sourceTree = "<group>"; };
 		FD2000000000000000000009 /* ReadingInteractions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingInteractions.swift; sourceTree = "<group>"; };
 		FD200000000000000000000A /* StatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsView.swift; sourceTree = "<group>"; };
+		FD200000000000000000000B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -56,6 +58,7 @@
 				FD2000000000000000000009 /* ReadingInteractions.swift */,
 				FD2000000000000000000005 /* SentenceView.swift */,
 				FD200000000000000000000A /* StatsView.swift */,
+				FD200000000000000000000B /* SettingsView.swift */,
 				FD2000000000000000000008 /* BookInfoView.swift */,
 				FD2000000000000000000007 /* WordCardView.swift */,
 			);
@@ -124,6 +127,7 @@
 				FD1000000000000000000009 /* ReadingInteractions.swift in Sources */,
 				FD1000000000000000000005 /* SentenceView.swift in Sources */,
 				FD100000000000000000000A /* StatsView.swift in Sources */,
+				FD100000000000000000000B /* SettingsView.swift in Sources */,
 				FD1000000000000000000008 /* BookInfoView.swift in Sources */,
 				FD1000000000000000000007 /* WordCardView.swift in Sources */,
 			);
@@ -159,7 +163,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -177,7 +181,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

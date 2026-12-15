@@ -1,0 +1,210 @@
+import SwiftUI
+
+enum AppAppearance: String, CaseIterable {
+    case system = "System"
+    case light = "Light"
+    case dark = "Dark"
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+enum ReaderMode: String, CaseIterable {
+    case sentence = "Sentence"
+    case page = "Page"
+    case chapter = "Chapter"
+}
+
+enum BookFont: String, CaseIterable {
+    case systemSerif = "System Serif"
+    case georgia = "Georgia"
+    case palatino = "Palatino"
+    case systemSans = "System Sans"
+    case systemRounded = "System Rounded"
+
+    func uiFont(size: CGFloat) -> UIFont {
+        let system = UIFont.systemFont(ofSize: size)
+        var serif: UIFont {
+            system.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: size) } ?? system
+        }
+        switch self {
+        case .systemSerif:
+            return serif
+        case .georgia:
+            return UIFont(name: "Georgia", size: size) ?? serif
+        case .palatino:
+            return UIFont(name: "Palatino-Roman", size: size) ?? serif
+        case .systemSans:
+            return system
+        case .systemRounded:
+            return system.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? system
+        }
+    }
+}
+
+enum BookLineSpacing: String, CaseIterable {
+    case compact = "Compact"
+    case standard = "Standard"
+    case relaxed = "Relaxed"
+
+    var adjustment: CGFloat {
+        switch self {
+        case .compact: -3
+        case .standard: 0
+        case .relaxed: 5
+        }
+    }
+}
+
+struct ReaderPreferences: DynamicProperty {
+    private static let defaultSentenceSize = 32
+    private static let defaultPageSize = 22
+    private static let defaultChapterSize = 20
+
+    @AppStorage("bookFont") var font = BookFont.systemSerif
+    @AppStorage("bookLineSpacing") var lineSpacing = BookLineSpacing.standard
+    @AppStorage("highlightUnknownWords") var highlightsUnknownWords = true
+    @AppStorage("sentenceTextSize") private var sentenceSize = Self.defaultSentenceSize
+    @AppStorage("pageTextSize") private var pageSize = Self.defaultPageSize
+    @AppStorage("chapterTextSize") private var chapterSize = Self.defaultChapterSize
+
+    @ScaledMetric(relativeTo: .title) private var sentenceScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .body) private var pageScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .title3) private var chapterScale: CGFloat = 1
+
+    func textSize(for mode: ReaderMode) -> Binding<Int> {
+        switch mode {
+        case .sentence: $sentenceSize
+        case .page: $pageSize
+        case .chapter: $chapterSize
+        }
+    }
+
+    func typography(for mode: ReaderMode) -> ReaderTypography {
+        let scale: CGFloat
+        let spacing: CGFloat
+        switch mode {
+        case .sentence:
+            scale = sentenceScale
+            spacing = 7
+        case .page:
+            scale = pageScale
+            spacing = 5
+        case .chapter:
+            scale = chapterScale
+            spacing = 5
+        }
+        return ReaderTypography(size: CGFloat(textSize(for: mode).wrappedValue) * scale,
+                                lineSpacing: spacing + lineSpacing.adjustment, font: font)
+    }
+
+    func reset() {
+        font = .systemSerif
+        lineSpacing = .standard
+        highlightsUnknownWords = true
+        sentenceSize = Self.defaultSentenceSize
+        pageSize = Self.defaultPageSize
+        chapterSize = Self.defaultChapterSize
+    }
+}
+
+struct SettingsView: View {
+    @Binding var appearance: AppAppearance
+
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("readingMode") private var readingMode = ReaderMode.sentence
+    @State private var previewMode = ReaderMode.sentence
+    private var preferences = ReaderPreferences()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Display") {
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(AppAppearance.allCases, id: \.self) { choice in
+                            Text(choice.rawValue).tag(choice)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("appAppearance")
+                }
+                .listRowBackground(Paper.surface)
+
+                Section("Reading") {
+                    Picker("Book font", selection: preferences.$font) {
+                        ForEach(BookFont.allCases, id: \.self) { choice in
+                            Text(choice.rawValue).tag(choice)
+                        }
+                    }
+                    .accessibilityIdentifier("bookFont")
+
+                    Picker("Line spacing", selection: preferences.$lineSpacing) {
+                        ForEach(BookLineSpacing.allCases, id: \.self) { choice in
+                            Text(choice.rawValue).tag(choice)
+                        }
+                    }
+                    .accessibilityIdentifier("bookLineSpacing")
+
+                    Toggle("Highlight unknown words", isOn: preferences.$highlightsUnknownWords)
+                        .accessibilityIdentifier("highlightUnknownWords")
+                }
+                .listRowBackground(Paper.surface)
+
+                Section("Text size and preview") {
+                    Picker("Preview mode", selection: $previewMode) {
+                        ForEach(ReaderMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("settingsPreviewMode")
+
+                    let size = preferences.textSize(for: previewMode)
+                    Stepper(value: size, in: 14...56, step: 2) {
+                        Text("Text size · \(size.wrappedValue) pt")
+                            .monospacedDigit()
+                    }
+                    .accessibilityIdentifier("bookTextSize")
+
+                    sample
+                }
+                .listRowBackground(Paper.surface)
+
+                Section {
+                    Button("Reset reading preferences") { preferences.reset() }
+                }
+                .listRowBackground(Paper.surface)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Paper.background)
+            .foregroundStyle(Paper.ink)
+            .tint(Paper.accent)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.tint(Paper.accent)
+                }
+            }
+        }
+        .onAppear { previewMode = readingMode }
+    }
+
+    private var sample: some View {
+        let typography = preferences.typography(for: previewMode)
+        let sample = previewMode == .sentence
+            ? "Gdy słońce zaszło, ścieżkę oświetlił księżyc."
+            : "Gdy słońce zaszło, ścieżkę oświetlił księżyc. Wiatr poruszył liśćmi, a las powoli ucichł."
+        return Text(sample)
+            .font(Font(typography.font.uiFont(size: typography.size)))
+            .lineSpacing(typography.lineSpacing)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("readingSample")
+    }
+}

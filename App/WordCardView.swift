@@ -29,14 +29,14 @@ enum WordMark: Equatable {
 struct ReaderTypography: Equatable {
     let size: CGFloat
     let lineSpacing: CGFloat
+    let font: BookFont
 
     private var attributes: [NSAttributedString.Key: Any] {
-        let base = UIFont.systemFont(ofSize: size).fontDescriptor
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
         style.paragraphSpacing = 14
         return [
-            .font: UIFont(descriptor: base.withDesign(.serif) ?? base, size: size),
+            .font: font.uiFont(size: size),
             .paragraphStyle: style,
             .foregroundColor: UIColor(Paper.ink)
         ]
@@ -87,6 +87,7 @@ struct TappableReadingText: UIViewRepresentable {
     var startingParagraphs: Set<Int> = []
     var highlighted: Int?
     let typography: ReaderTypography
+    var highlightsUnknownWords = true
     var wordMarks: [String: WordMark] = [:]
     var glosses: [String: String] = [:]
     var selectedWord: ReaderWord?
@@ -138,12 +139,13 @@ struct TappableReadingText: UIViewRepresentable {
             container.accessibilityElements = elements
         }
 
-        if textChanged || coordinator.wordMarks != wordMarks {
+        let defaultMark: WordMark = highlightsUnknownWords ? .unknown : .plain
+        if textChanged || coordinator.wordMarks != wordMarks || coordinator.defaultMark != defaultMark {
             let storage = view.textStorage
             storage.beginEditing()
             for word in coordinator.words {
-                let mark = wordMarks[word.key, default: .unknown]
-                guard textChanged || mark != coordinator.wordMarks[word.key, default: .unknown] else { continue }
+                let mark = wordMarks[word.key, default: defaultMark]
+                guard textChanged || mark != coordinator.wordMarks[word.key, default: coordinator.defaultMark] else { continue }
 
                 let background = mark == .unknown ? UIColor(Paper.unknownWord) : word.background
                 if let background {
@@ -164,6 +166,7 @@ struct TappableReadingText: UIViewRepresentable {
             }
             storage.endEditing()
             coordinator.wordMarks = wordMarks
+            coordinator.defaultMark = defaultMark
         }
 
         let layout = view.layoutManager as? GlossLayoutManager
@@ -203,6 +206,7 @@ struct TappableReadingText: UIViewRepresentable {
         var content: TextContent?
         var words: [WordRun] = []
         var wordMarks: [String: WordMark] = [:]
+        var defaultMark = WordMark.unknown
         var glosses: [String: String] = [:]
     }
 }

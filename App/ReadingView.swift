@@ -2,28 +2,23 @@ import JlangReader
 import SwiftUI
 
 struct ReadingView: View {
-    private enum Mode: String, CaseIterable {
-        case sentence = "Sentence"
-        case page = "Page"
-        case chapter = "Chapter"
-    }
-
     let session: ReadingSession
     let isBusy: Bool
     let showLibrary: () -> Void
     let showInfo: () -> Void
+    let showSettings: () -> Void
     let move: (ReadingPosition, Range<Int>?) -> Void
     let finish: (Range<Int>) -> Void
     let loadVocabulary: (Set<String>) async throws -> [String: ReadingVocabulary]
     let saveWordCard: (WordCard, String) async throws -> WordCard
-    @AppStorage("readingMode") private var mode: Mode = .sentence
+    @AppStorage("readingMode") private var mode = ReaderMode.sentence
     @State private var showsContents = false
     @State private var selectedWord: ReaderWord?
     @State private var vocabulary: [String: ReadingVocabulary] = [:]
     @State private var lookupError: String?
     @State private var popupFrame: CGRect?
     @State private var isHolding = false
-    @ScaledMetric(relativeTo: .title3) private var chapterFontSize = 20
+    private var preferences = ReaderPreferences()
 
     private var position: ReadingPosition { session.entry.position }
     private var chapter: Chapter { session.book.chapters[position.chapter] }
@@ -47,6 +42,8 @@ struct ReadingView: View {
                         showsPage: mode == .page,
                         isBusy: isBusy,
                         isFinished: session.entry.finishedAt != nil,
+                        typography: preferences.typography(for: mode),
+                        highlightsUnknownWords: preferences.highlightsUnknownWords,
                         wordMarks: wordMarks,
                         glosses: glosses,
                         selectedWord: selectedWord,
@@ -165,6 +162,16 @@ struct ReadingView: View {
                 .accessibilityIdentifier("readerBookInfo")
                 Button {
                     dismissWord()
+                    showSettings()
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("readerSettings")
+                Button {
+                    dismissWord()
                     showsContents = true
                 } label: {
                     Label("Contents", systemImage: "list.bullet")
@@ -194,7 +201,7 @@ struct ReadingView: View {
             .foregroundStyle(Paper.secondary)
 
             Picker("Reading mode", selection: $mode) {
-                ForEach(Mode.allCases, id: \.self) { option in
+                ForEach(ReaderMode.allCases, id: \.self) { option in
                     Text(option.rawValue).tag(option)
                 }
             }
@@ -211,6 +218,7 @@ struct ReadingView: View {
     private var chapterText: some View {
         let marks = wordMarks
         let glosses = glosses
+        let typography = preferences.typography(for: .chapter)
         return ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
@@ -219,7 +227,8 @@ struct ReadingView: View {
                         TappableReadingText(
                             sentences: sentences,
                             highlighted: position.sentence,
-                            typography: ReaderTypography(size: chapterFontSize, lineSpacing: 5),
+                            typography: typography,
+                            highlightsUnknownWords: preferences.highlightsUnknownWords,
                             wordMarks: marks,
                             glosses: glosses,
                             selectedWord: selectedWord,

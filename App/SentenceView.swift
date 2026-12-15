@@ -8,6 +8,8 @@ struct PaginatedReadingView: View {
     let showsPage: Bool
     let isBusy: Bool
     let isFinished: Bool
+    let typography: ReaderTypography
+    let highlightsUnknownWords: Bool
     let wordMarks: [String: WordMark]
     let glosses: [String: String]
     let selectedWord: ReaderWord?
@@ -16,8 +18,6 @@ struct PaginatedReadingView: View {
     let openWord: (ReaderWord) -> Void
     let prepare: (ArraySlice<String>) async -> Void
 
-    @ScaledMetric(relativeTo: .title) private var sentenceFontSize = 32
-    @ScaledMetric(relativeTo: .body) private var pageFontSize = 22
     @ScaledMetric(relativeTo: .footnote) private var footerHeight = 42
     @ScaledMetric(relativeTo: .body) private var translationHeight = 96
     @State private var pagination: Pagination?
@@ -43,8 +43,7 @@ struct PaginatedReadingView: View {
             let lastChapter = position.chapter + 1 == book.chapters.count
             let finishHeight: CGFloat = showsPage && lastChapter && !isFinished ? 44 : 0
             let textHeight = max(1, geometry.size.height - footerHeight - finishHeight - 32)
-            let typography = ReaderTypography(size: showsPage ? pageFontSize : sentenceFontSize, lineSpacing: showsPage ? 5 : 7)
-            let metric = PageMetric(chapter: position.chapter, width: width, height: textHeight, fontSize: pageFontSize)
+            let metric = PageMetric(chapter: position.chapter, width: width, height: textHeight, typography: typography)
             let pages = pagination?.metric == metric ? pagination?.ranges : nil
             let pageIndex = pages?.firstIndex { $0.contains(position.sentence) }
             let page = pageIndex.flatMap { pages?[$0] }
@@ -58,6 +57,7 @@ struct PaginatedReadingView: View {
                                 sentences: chapter.sentences[range],
                                 startingParagraphs: Set(chapter.paragraphStarts),
                                 typography: typography,
+                                highlightsUnknownWords: highlightsUnknownWords,
                                 wordMarks: wordMarks,
                                 glosses: glosses,
                                 selectedWord: selectedWord,
@@ -126,7 +126,7 @@ struct PaginatedReadingView: View {
             })
             .task(id: metric) {
                 guard showsPage else { return }
-                pagination = Pagination(metric: metric, ranges: paginate(metric: metric, typography: typography))
+                pagination = Pagination(metric: metric, ranges: paginate(metric: metric))
             }
             .task(id: chapter.sentences[prefetchRange(for: range, pages: pages, pageIndex: pageIndex)]) {
                 await prepare(chapter.sentences[prefetchRange(for: range, pages: pages, pageIndex: pageIndex)])
@@ -181,14 +181,14 @@ struct PaginatedReadingView: View {
         if let target { move(target, forward ? range : nil) }
     }
 
-    private func paginate(metric: PageMetric, typography: ReaderTypography) -> [Range<Int>] {
+    private func paginate(metric: PageMetric) -> [Range<Int>] {
         let paragraphs = Set(chapter.paragraphStarts)
         let count = chapter.sentences.count
         var pages: [Range<Int>] = []
         var start = 0
         while start < count {
             var end = start + 1
-            while end < count, typography.fits(
+            while end < count, metric.typography.fits(
                 chapter.sentences[start...end], paragraphs: paragraphs, width: metric.width, height: metric.height
             ) {
                 end += 1
@@ -203,7 +203,7 @@ struct PaginatedReadingView: View {
         let chapter: Int
         let width: CGFloat
         let height: CGFloat
-        let fontSize: CGFloat
+        let typography: ReaderTypography
     }
 
     private struct Pagination {

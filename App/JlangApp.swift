@@ -134,8 +134,10 @@ final class ReaderModel {
 
 private struct ReaderRoot: View {
     @Bindable var model: ReaderModel
+    @AppStorage("appAppearance") private var appearance = AppAppearance.system
     @State private var showsImport = false
     @State private var showsStats = false
+    @State private var showsSettings = false
     @State private var infoBook: LibraryBook?
 
     var body: some View {
@@ -146,6 +148,7 @@ private struct ReaderRoot: View {
                     isBusy: model.isBusy,
                     showLibrary: { Task { await model.close() } },
                     showInfo: { infoBook = session.entry },
+                    showSettings: { showsSettings = true },
                     move: { position, sentences in Task { await model.move(to: position, passing: sentences) } },
                     finish: { sentences in Task { await model.finish(passing: sentences) } },
                     loadVocabulary: model.prepareVocabulary(for:),
@@ -158,6 +161,7 @@ private struct ReaderRoot: View {
                     open: { book in Task { await model.open(book) } },
                     showInfo: { infoBook = $0 },
                     showStats: { showsStats = true },
+                    showSettings: { showsSettings = true },
                     showImport: { showsImport = true }
                 )
             } else {
@@ -181,6 +185,10 @@ private struct ReaderRoot: View {
         .sheet(isPresented: $showsStats) {
             StatsView(load: model.statistics(for:containing:))
         }
+        .sheet(isPresented: $showsSettings) {
+            SettingsView(appearance: $appearance)
+                .preferredColorScheme(appearance.colorScheme)
+        }
         .alert("jlang", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
@@ -190,6 +198,7 @@ private struct ReaderRoot: View {
             Text(model.errorMessage ?? "")
         }
         .task { await model.start() }
+        .preferredColorScheme(appearance.colorScheme)
     }
 }
 

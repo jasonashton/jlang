@@ -8,6 +8,7 @@ struct LibraryView: View {
     let open: (LibraryBook) -> Void
     let showInfo: (LibraryBook) -> Void
     let showStats: () -> Void
+    let showSettings: () -> Void
     let showImport: () -> Void
 
     var body: some View {
@@ -34,9 +35,9 @@ struct LibraryView: View {
 
     private var header: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
                 libraryTitle
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
                 headerActions
             }
             VStack(alignment: .leading, spacing: 12) {
@@ -47,20 +48,26 @@ struct LibraryView: View {
     }
 
     private var headerActions: some View {
-        HStack(spacing: 8) {
-            Button(action: showStats) {
-                Label("Stats", systemImage: "chart.bar.xaxis")
-                    .labelStyle(.iconOnly)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Paper.accent)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .background(Paper.surface, in: Circle())
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("openStats")
+        HStack(spacing: 4) {
+            headerButton("Stats", icon: "chart.bar.xaxis", action: showStats)
+                .accessibilityIdentifier("openStats")
+            headerButton("Settings", icon: "gearshape", action: showSettings)
+                .accessibilityIdentifier("openSettings")
             importButton
         }
+    }
+
+    private func headerButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .labelStyle(.iconOnly)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Paper.accent)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(Paper.surface, in: Circle())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var libraryTitle: some View {
@@ -74,7 +81,7 @@ struct LibraryView: View {
             Label("Import EPUB", systemImage: "plus")
                 .font(.subheadline.weight(.semibold))
                 .padding(.vertical, 11)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
                 .foregroundStyle(Paper.accentInk)
                 .background(Paper.accent, in: Capsule())
         }
