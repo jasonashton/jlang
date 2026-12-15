@@ -292,12 +292,20 @@ private struct VocabularyDetailView: View {
             }
 
             if let frequency = frequencies?[entry.id] {
-                Section("Frequency") {
+                Section {
                     LabeledContent("Seen while reading", value: frequency.seen.formatted())
                         .accessibilityIdentifier("vocabularySeenCount")
                     LabeledContent("In your library",
                                    value: "\(frequency.libraryOccurrences.formatted()) in \(frequency.books.formatted()) \(frequency.books == 1 ? "book" : "books")")
                         .accessibilityIdentifier("vocabularyLibraryFrequency")
+                    LabeledContent("In Polish fiction", value: frequency.fictionPerMillion.map {
+                        "\($0.formatted(.number.precision(.fractionLength(0...2)))) per million"
+                    } ?? "—")
+                    .accessibilityIdentifier("vocabularyFictionFrequency")
+                } header: {
+                    Text("Frequency")
+                } footer: {
+                    Link("Corpus of Contemporary Polish · CC BY 4.0", destination: URL(string: "https://kwjp.pl/lists/doc/about/en")!)
                 }
                 .listRowBackground(Paper.surface)
             }

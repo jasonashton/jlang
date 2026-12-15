@@ -49,9 +49,11 @@ public struct VocabularyFrequency: Equatable, Sendable {
     public let seen: Int
     public let libraryOccurrences: Int
     public let books: Int
+    public let fictionPerMillion: Double?
 
     public var importance: Double {
         2 * log1p(Double(seen)) + log1p(Double(libraryOccurrences))
+            + 0.25 * log1p(fictionPerMillion ?? 0)
     }
 }
 

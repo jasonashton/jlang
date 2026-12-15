@@ -278,9 +278,9 @@ public actor LibraryStore {
                     totals[spelling, default: BookFrequency()].books += 1
                 }
             }
-            return totals
+            return (totals, try PolishFictionFrequency.rates(for: spellings))
         }
-        let totals = try await withTaskCancellationHandler {
+        let (totals, fictionRates) = try await withTaskCancellationHandler {
             try await worker.value
         } onCancel: {
             worker.cancel()
@@ -290,7 +290,8 @@ public actor LibraryStore {
         return Dictionary(uniqueKeysWithValues: spellings.map { spelling in
             (spelling, VocabularyFrequency(seen: seen[spelling, default: 0],
                                           libraryOccurrences: totals[spelling]?.occurrences ?? 0,
-                                          books: totals[spelling]?.books ?? 0))
+                                          books: totals[spelling]?.books ?? 0,
+                                          fictionPerMillion: fictionRates[spelling]))
         })
     }
 

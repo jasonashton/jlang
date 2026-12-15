@@ -374,7 +374,7 @@ extension ReaderTests {
         let second = try writeBook(to: secondDirectory, addNavigation: true)
         let store = LibraryStore(directory: library)
         let first = try await store.importBook(from: source)
-        let forms: Set<String> = ["zażółć", "wracamy", "psa", "psu"]
+        let forms: Set<String> = ["zażółć", "wracamy", "psa", "psu", "no-match-xyz"]
         let oneBook = try await store.vocabularyFrequencies(for: forms)
         XCTAssertEqual(oneBook["zażółć"]?.libraryOccurrences, 1)
 
@@ -395,6 +395,11 @@ extension ReaderTests {
         XCTAssertEqual(counts["wracamy"]?.books, 2)
         XCTAssertEqual(counts["psa"]?.seen, 0)
         XCTAssertEqual(counts["psu"]?.books, 0)
+        XCTAssertEqual(counts["psa"]?.fictionPerMillion, 65.83)
+        XCTAssertEqual(counts["psu"]?.fictionPerMillion, 5.91)
+        XCTAssertNil(counts["no-match-xyz"]?.fictionPerMillion)
+        XCTAssertEqual(counts["no-match-xyz"]?.importance, 0)
+        XCTAssertGreaterThan(counts["psa"]?.importance ?? 0, counts["psu"]?.importance ?? 0)
         let legacy = try await reopened.wordCard(for: "psa")
         let newlySeen = try await reopened.wordCard(for: "zażółć")
         XCTAssertEqual(legacy.status, .encountered)

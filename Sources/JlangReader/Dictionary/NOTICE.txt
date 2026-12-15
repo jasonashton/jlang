@@ -50,3 +50,17 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
 THE POSSIBILITY OF SUCH DAMAGE.
+
+Polish fiction frequencies
+Corpus of Contemporary Polish (KWJP), Institute of Computer Science,
+Polish Academy of Sciences. Licensed under CC BY 4.0.
+https://creativecommons.org/licenses/by/4.0/
+https://kwjp.pl/lists/doc/about/en
+
+Source file pinned to the corpus repository revision:
+https://github.com/ipipan/kwjp100-varia/blob/26d82bd8b906dfed1cfcf8f903b1650b56daeabf/freqlists/kwjp100-slowa-orth_lc-fikcja.csv.gz
+SHA-256: 6bcd39734d890e415e9104953d6002ba3da453aa10bcd725d40fb891f4e8d501
+
+PolishFictionFrequency.sqlite preserves the fiction rates per million for
+case-insensitive word forms, normalizes the spellings to NFC, and omits other
+columns. Regenerate with Scripts/build_fiction_frequency.py.
