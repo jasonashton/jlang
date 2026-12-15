@@ -22,17 +22,19 @@ enum SpeechSpeed: String, CaseIterable {
     case fast = "Fast"
     case veryFast = "Very fast"
 
-    var rate: Float {
-        let multiplier: Float
+    var multiplier: Float {
         switch self {
-        case .verySlow: multiplier = 0.65
-        case .slow: multiplier = 0.82
-        case .normal: multiplier = 1
-        case .fast: multiplier = 1.17
-        case .veryFast: multiplier = 1.33
+        case .verySlow: 0.65
+        case .slow: 0.82
+        case .normal: 1
+        case .fast: 1.17
+        case .veryFast: 1.33
         }
-        return min(AVSpeechUtteranceMaximumSpeechRate,
-                   max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * multiplier))
+    }
+
+    var rate: Float {
+        min(AVSpeechUtteranceMaximumSpeechRate,
+            max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * multiplier))
     }
 }
 

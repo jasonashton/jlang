@@ -116,6 +116,7 @@ struct ReaderPreferences: DynamicProperty {
 }
 
 struct SettingsView: View {
+    private static let speechSample = "Gdy słońce zaszło, ścieżkę oświetlił księżyc."
     @AppStorage("dailyNewReviewLimit") private var dailyNewReviewLimit = 5
     @Binding var appearance: AppAppearance
     let model: ReaderModel
@@ -223,11 +224,16 @@ struct SettingsView: View {
                     SpeechPlaybackButton(
                         speech: model.speech,
                         target: .preview,
-                        text: "Gdy słońce zaszło, ścieżkę oświetlił księżyc.",
+                        text: Self.speechSample,
                         title: "Preview voice",
                         showsTitle: true
                     )
                     .accessibilityIdentifier("previewPolishSpeech")
+
+                    NavigationLink("ElevenLabs preview") {
+                        ElevenLabsPreviewView(speech: model.speech, sample: Self.speechSample, speed: speechSpeed)
+                    }
+                    .accessibilityIdentifier("openElevenLabsPreview")
                 } header: {
                     Text("Polish audio")
                 } footer: {
