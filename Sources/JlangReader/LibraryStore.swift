@@ -262,7 +262,8 @@ public actor LibraryStore {
         let polish = Locale(identifier: "pl_PL")
         return try loadWordCards().compactMap { spelling, record -> SavedVocabularyEntry? in
             guard !spelling.contains(" ") else { return nil }
-            return SavedVocabularyEntry(id: spelling, card: record.card, source: record.source)
+            return SavedVocabularyEntry(id: spelling, card: record.card, source: record.source,
+                                        knownOrigin: record.knownOrigin)
         }.sorted { $0.id.compare($1.id, locale: polish) == .orderedAscending }
     }
 
@@ -317,7 +318,8 @@ public actor LibraryStore {
         if saved.status == .learning, record.source == nil { record.source = source }
         next[spelling] = record
         try saveCards(next)
-        return SavedVocabularyEntry(id: spelling, card: saved, source: record.source)
+        return SavedVocabularyEntry(id: spelling, card: saved, source: record.source,
+                                    knownOrigin: record.knownOrigin)
     }
 
     public func previewLingQ(_ source: LingQImport) throws -> LingQImportSummary {

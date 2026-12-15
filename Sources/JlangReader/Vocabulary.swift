@@ -43,6 +43,13 @@ public struct SavedVocabularyEntry: Equatable, Identifiable, Sendable {
     public let id: String
     public let card: WordCard
     public let source: VocabularySource?
+    public let knownOrigin: KnownOrigin?
+
+    public enum KnownOrigin: String, Codable, Sendable {
+        case alreadyKnown
+        case learnedThroughStudy
+        case unrecorded
+    }
 }
 
 public struct VocabularyFrequency: Equatable, Sendable {
@@ -138,7 +145,7 @@ struct StoredWordCard: Codable {
         var known: Int?
     }
 
-    private enum CodingKeys: String, CodingKey { case milestones, uneditedLingQImport, source }
+    private enum CodingKeys: String, CodingKey { case milestones, uneditedLingQImport, source, knownOrigin }
 
     // A zero day preserves an existing milestone whose date is unknown.
     private static let undated = 0
@@ -146,12 +153,14 @@ struct StoredWordCard: Codable {
     private(set) var card: WordCard
     private(set) var milestones = Milestones()
     private(set) var uneditedLingQImport = false
+    private(set) var knownOrigin: SavedVocabularyEntry.KnownOrigin?
     var source: VocabularySource?
 
     init(card: WordCard) {
         self.card = card
         if Self.isSavedForStudy(card) || card.wasLearning == true { milestones.added = Self.undated }
         if card.status == .learned {
+            knownOrigin = .unrecorded
             milestones.known = Self.undated
             if milestones.added != nil { milestones.learned = Self.undated }
         }
@@ -163,6 +172,17 @@ struct StoredWordCard: Codable {
         milestones = try container.decodeIfPresent(Milestones.self, forKey: .milestones) ?? milestones
         uneditedLingQImport = try container.decodeIfPresent(Bool.self, forKey: .uneditedLingQImport) ?? false
         source = try container.decodeIfPresent(VocabularySource.self, forKey: .source)
+        knownOrigin = try container.decodeIfPresent(SavedVocabularyEntry.KnownOrigin.self, forKey: .knownOrigin)
+        if knownOrigin == nil, let day = milestones.known {
+            if day == Self.undated || uneditedLingQImport {
+                knownOrigin = .unrecorded
+            } else if card.wasLearning == true, milestones.learned == day {
+                // Older milestones only record dates, so they can't order changes made on the same day.
+                knownOrigin = milestones.added == day ? .unrecorded : .learnedThroughStudy
+            } else {
+                knownOrigin = .alreadyKnown
+            }
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -171,14 +191,18 @@ struct StoredWordCard: Codable {
         try container.encode(milestones, forKey: .milestones)
         if uneditedLingQImport { try container.encode(true, forKey: .uneditedLingQImport) }
         try container.encodeIfPresent(source, forKey: .source)
+        try container.encodeIfPresent(knownOrigin, forKey: .knownOrigin)
     }
 
     mutating func update(_ next: WordCard, on day: Int) {
         let hadBeenAdded = milestones.added != nil
         if !hadBeenAdded, Self.isSavedForStudy(next) { milestones.added = day }
         if next.status == .learned, card.status != .learned {
-            if milestones.known == nil { milestones.known = day }
-            if milestones.learned == nil, hadBeenAdded { milestones.learned = day }
+            if milestones.known == nil {
+                milestones.known = day
+                knownOrigin = next.wasLearning == true ? .learnedThroughStudy : .alreadyKnown
+            }
+            if milestones.learned == nil, next.wasLearning == true { milestones.learned = day }
         }
         card = next
         uneditedLingQImport = false
@@ -202,6 +226,7 @@ struct StoredWordCard: Codable {
         let historical = StoredWordCard(card: merged).milestones
         milestones.added = milestones.added ?? historical.added
         milestones.learned = milestones.learned ?? historical.learned
+        if milestones.known == nil, historical.known != nil { knownOrigin = .unrecorded }
         milestones.known = milestones.known ?? historical.known
         card = merged
         return true

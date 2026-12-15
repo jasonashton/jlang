@@ -172,6 +172,34 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(entries.first?.card.status, .ignored)
         XCTAssertNil(entries.first?.source)
         XCTAssertEqual(entries.last, edited)
+        XCTAssertEqual(edited.knownOrigin, .learnedThroughStudy)
+    }
+
+    func testVocabularyRecordsFirstKnownOriginAndReadsOlderHistory() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"""
+            {
+                "żółć":{"meaning":"","status":"learned","milestones":{"known":0},"uneditedLingQImport":true},
+                "kot":{"meaning":"","status":"learned","wasLearning":true,"milestones":{"added":20260101,"learned":20260102,"known":20260102}},
+                "pies":{"meaning":"","status":"learned","wasLearning":true,"milestones":{"added":20260103,"learned":20260104,"known":20260102}}
+            }
+            """#.utf8).write(to: directory.appendingPathComponent("word-cards.json"))
+        let store = LibraryStore(directory: directory)
+        try await store.saveWordCard(WordCard(meaning: "home"), for: "dom")
+        let recognized = try await store.saveVocabularyEntry(WordCard(meaning: "home", status: .learned), for: "dom")
+        XCTAssertEqual(recognized.knownOrigin, .alreadyKnown)
+        let recognitionStats = try await store.statistics(for: .day, containing: .now)
+        XCTAssertEqual(recognitionStats.totals.wordsLearned, 0)
+        try await store.saveWordCard(WordCard(status: .learning), for: "dom")
+        try await store.saveWordCard(WordCard(status: .learned), for: "dom")
+
+        let entries = try await LibraryStore(directory: directory).savedVocabulary()
+        let bySpelling = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+        XCTAssertEqual(bySpelling["dom"]?.knownOrigin, .alreadyKnown)
+        XCTAssertEqual(bySpelling["kot"]?.knownOrigin, .learnedThroughStudy)
+        XCTAssertEqual(bySpelling["pies"]?.knownOrigin, .alreadyKnown)
+        XCTAssertEqual(bySpelling["żółć"]?.knownOrigin, .unrecorded)
     }
 
     func testRelatedVocabularyIncludesSavedDictionaryAndSGJPForms() {
@@ -525,6 +553,8 @@ extension ReaderTests {
         XCTAssertEqual(learned.status, .learned)
         XCTAssertEqual(learned.wasLearning, true)
         XCTAssertEqual(importedKnown, WordCard(status: .learned))
+        let vocabulary = try await reopened.savedVocabulary()
+        XCTAssertEqual(vocabulary.first { $0.id == "żółć" }?.knownOrigin, .unrecorded)
         let phrases = try await reopened.importedPhrases()
         XCTAssertEqual(phrases.map(\.id), ["tak jest"])
         XCTAssertEqual(phrases.first?.card.meaning, "that's right")
