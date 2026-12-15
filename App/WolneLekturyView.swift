@@ -368,7 +368,14 @@ struct WolneLekturyDescription: View {
                 Text("Wolne Lektury has no description for this book.")
                     .foregroundStyle(Paper.secondary)
             case .loaded(let paragraphs):
-                Text(paragraphs.joined(separator: "\n\n")).foregroundStyle(Paper.secondary)
+                #if !targetEnvironment(simulator)
+                if #available(iOS 18.0, *) {
+                    WolneLekturyEnglishDescription(url: url, paragraphs: paragraphs, model: model)
+                    Text("Polish").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                }
+                #endif
+                Text(paragraphs.joined(separator: "\n\n"))
+                    .foregroundStyle(Paper.secondary)
             case .failed:
                 Text("Couldn’t load the description.").foregroundStyle(Paper.secondary)
                 Button("Retry") { attempt += 1 }
@@ -382,6 +389,46 @@ struct WolneLekturyDescription: View {
                 state = .loaded(paragraphs)
             } catch {
                 if !Task.isCancelled { state = .failed }
+            }
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct WolneLekturyEnglishDescription: View {
+    let url: URL
+    let paragraphs: [String]
+    let model: ReaderModel
+    @State private var configuration = TranslationSession.Configuration(
+        source: .init(identifier: "pl"), target: .init(identifier: "en")
+    )
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("English").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if let translation = model.wolneLekturyEnglishDescriptions[url] {
+                Text(translation).foregroundStyle(Paper.secondary)
+            } else if failed {
+                Button("Retry English translation") {
+                    failed = false
+                    configuration.invalidate()
+                }
+            } else {
+                ProgressView("Translating description…")
+            }
+        }
+        .padding(.bottom, 8)
+        .translationTask(configuration) { session in
+            guard model.wolneLekturyEnglishDescriptions[url] == nil else { return }
+            do {
+                let requests = paragraphs.map { TranslationSession.Request(sourceText: $0) }
+                let translations = try await session.translations(from: requests)
+                try Task.checkCancellation()
+                model.wolneLekturyEnglishDescriptions[url] = translations.map(\.targetText)
+                    .joined(separator: "\n\n")
+            } catch {
+                if !Task.isCancelled { failed = true }
             }
         }
     }

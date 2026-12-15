@@ -31,6 +31,7 @@ final class ReaderModel {
     private var metadataAttempts: Set<String> = []
     private var wolneLekturyCatalog: WolneLekturyCatalog?
     private var wolneLekturyDescriptions: [URL: [String]] = [:]
+    var wolneLekturyEnglishDescriptions: [URL: String] = [:]
     var wolneLekturyEnglishTitles: [String: String] = [:]
     private(set) var metadataInProgress: Set<String> = []
     private(set) var vocabularyRevision = 0
