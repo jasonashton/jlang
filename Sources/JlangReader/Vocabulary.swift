@@ -38,14 +38,35 @@ public struct ReadingVocabulary: Equatable, Sendable {
         self.meanings = meanings
     }
 
-    public var wordGloss: String? {
+    public func wordGloss(for form: String, hasAdjacentReflexivePronoun: Bool = false) -> String? {
         guard card.status != .learned, card.status != .ignored else { return nil }
         let saved = card.meaning.split(whereSeparator: \.isNewline).first?
             .split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         if !saved.isEmpty { return saved }
-        guard meanings.count == 1, let meaning = meanings.first,
-              let gloss = meaning.gloss.split(separator: "\n").first else { return nil }
-        return String(gloss)
+
+        let commonWords = meanings.filter { $0.partOfSpeech != "name" }
+        let entries = form.first?.isLowercase == true && !commonWords.isEmpty ? commonWords : meanings
+        if hasAdjacentReflexivePronoun {
+            let reflexive = Set(entries.compactMap { entry in
+                entry.reflexiveGloss.flatMap { Self.shortGloss($0[...], partOfSpeech: entry.partOfSpeech) }
+            })
+            if !reflexive.isEmpty { return reflexive.count == 1 ? reflexive.first : nil }
+        }
+        let candidates = Set(entries.compactMap { entry in
+            entry.gloss.split(separator: "\n").first.flatMap { Self.shortGloss($0, partOfSpeech: entry.partOfSpeech) }
+        })
+        return candidates.count == 1 ? candidates.first : nil
+    }
+
+    private static func shortGloss(_ sense: Substring, partOfSpeech: String) -> String? {
+        sense.split(separator: ";").lazy.compactMap { alternatives -> String? in
+            let gloss = alternatives.prefix { $0 != "," }.trimmingCharacters(in: .whitespaces)
+            guard !gloss.isEmpty, !gloss.hasPrefix("synonym of "), !gloss.hasPrefix("alternative form of ") else {
+                return nil
+            }
+            if partOfSpeech == "pron", gloss.hasSuffix(" pronoun") { return nil }
+            return partOfSpeech == "verb" && gloss.hasPrefix("to ") ? String(gloss.dropFirst(3)) : gloss
+        }.first
     }
 }
 
@@ -59,6 +80,15 @@ public enum WordForms {
 
     public static func key(for word: String) -> String {
         word.lowercased(with: Locale(identifier: "pl_PL")).precomposedStringWithCanonicalMapping
+    }
+
+    // Active adjectival participles use the same stem as the third-person plural.
+    static func activeParticipleLookup(for spelling: String) -> String? {
+        let endings = ["ącego", "ącemu", "ących", "ącymi", "ącej", "ącym", "ący", "ąca", "ące", "ącą"]
+        guard let ending = endings.first(where: { spelling.hasSuffix($0) }), spelling.count > ending.count else {
+            return nil
+        }
+        return spelling.dropLast(ending.count) + "ą"
     }
 }
 

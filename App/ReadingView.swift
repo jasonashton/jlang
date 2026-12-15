@@ -28,8 +28,8 @@ struct ReadingView: View {
     private var position: ReadingPosition { session.entry.position }
     private var chapter: Chapter { session.book.chapters[position.chapter] }
 
-    private var glosses: [String: String] {
-        isHolding ? vocabulary.compactMapValues(\.wordGloss) : [:]
+    private var glosses: [String: ReadingVocabulary] {
+        isHolding ? vocabulary : [:]
     }
 
     private var wordMarks: [String: WordMark] {

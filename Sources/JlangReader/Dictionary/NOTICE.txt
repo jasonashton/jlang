@@ -11,6 +11,6 @@ https://kaikki.org/dictionary/Polish/kaikki.org-dictionary-Polish.jsonl.gz
 
 jlang filters non-definition entries, shortens and deduplicates glosses,
 retains up to 24 per headword and part of speech, normalizes word forms, and
-builds a SQLite index.
+keeps the first reflexive verb gloss for inline lookup in a SQLite index.
 Regenerate with Scripts/build_dictionary.py using the source archive above.
 The adapted dictionary data is distributed under CC BY-SA 4.0.

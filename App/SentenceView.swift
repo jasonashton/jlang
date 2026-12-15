@@ -12,7 +12,7 @@ struct PaginatedReadingView: View {
     let typography: ReaderTypography
     let highlightsUnknownWords: Bool
     let wordMarks: [String: WordMark]
-    let glosses: [String: String]
+    let glosses: [String: ReadingVocabulary]
     let selectedWord: ReaderWord?
     let move: (ReadingPosition, Range<Int>?) -> Void
     let finish: (Range<Int>) -> Void
@@ -68,16 +68,21 @@ struct PaginatedReadingView: View {
                         .accessibilityIdentifier(showsPage ? "currentPage" : "currentSentence")
                         let viewportHeight = max(0, bodyGeometry.size.height - 32)
                         Group {
-                            if toggleTranslation != nil {
+                            if showsPage {
+                                source.frame(minHeight: viewportHeight, alignment: .top)
+                            } else {
                                 SentenceTextLayout(
                                     viewportHeight: viewportHeight,
-                                    reservedTranslationHeight: translationHeight
+                                    reservedTranslationHeight: toggleTranslation == nil ? 0 : translationHeight,
+                                    originalSourceHeight: glosses.isEmpty ? nil : typography.textHeight(
+                                        for: chapter.sentences[range], paragraphs: Set(chapter.paragraphStarts), width: width
+                                    )
                                 ) {
                                     source
-                                    translationSlot(translation)
+                                    if toggleTranslation != nil {
+                                        translationSlot(translation)
+                                    }
                                 }
-                            } else {
-                                source.frame(minHeight: viewportHeight, alignment: showsPage ? .top : .center)
                             }
                         }
                         .frame(width: width)
@@ -250,14 +255,15 @@ struct PaginatedReadingView: View {
 private struct SentenceTextLayout: Layout {
     var viewportHeight: CGFloat
     var reservedTranslationHeight: CGFloat
+    var originalSourceHeight: CGFloat?
 
-    private let spacing: CGFloat = 16
+    private var spacing: CGFloat { reservedTranslationHeight > 0 ? 16 : 0 }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions().width
         let textProposal = ProposedViewSize(width: width, height: nil)
         let sourceHeight = subviews[0].sizeThatFits(textProposal).height
-        let translationHeight = subviews[1].sizeThatFits(textProposal).height
+        let translationHeight = subviews.dropFirst().first?.sizeThatFits(textProposal).height ?? 0
         let end = translationOffset(after: sourceHeight) + translationHeight
         return CGSize(width: width, height: max(viewportHeight, end))
     }
@@ -267,15 +273,16 @@ private struct SentenceTextLayout: Layout {
         let sourceHeight = subviews[0].sizeThatFits(textProposal).height
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + topInset(for: sourceHeight)),
                           anchor: .topLeading, proposal: textProposal)
-        subviews[1].place(
+        subviews.dropFirst().first?.place(
             at: CGPoint(x: bounds.minX, y: bounds.minY + translationOffset(after: sourceHeight)),
             anchor: .topLeading, proposal: textProposal
         )
     }
 
     private func topInset(for sourceHeight: CGFloat) -> CGFloat {
-        // Center using the reserved space so revealing a translation keeps the sentence in place.
-        return max(0, (viewportHeight - sourceHeight - spacing - reservedTranslationHeight) / 2)
+        // Center the original sentence so expanding glosses or translation text can't shift its start.
+        let height = originalSourceHeight ?? sourceHeight
+        return max(0, (viewportHeight - height - spacing - reservedTranslationHeight) / 2)
     }
 
     private func translationOffset(after sourceHeight: CGFloat) -> CGFloat {

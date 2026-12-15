@@ -16,6 +16,7 @@ def key(word):
 
 def build(source, output):
     entries = {}
+    reflexive_glosses = {}
     spellings = defaultdict(set)
     indirect_forms = defaultdict(set)
     ignored_tags = {"table-tags", "no-table-tags", "inflection-template"}
@@ -44,6 +45,8 @@ def build(source, output):
                     headword, meanings = entries.setdefault(entry_key, (word, []))
                     if len(meanings) < 24 and gloss not in meanings:
                         meanings.append(gloss)
+                    if part == "verb" and "reflexive" in sense.get("tags", []):
+                        reflexive_glosses.setdefault(entry_key, gloss)
 
             if entry_key in entries:
                 spellings[entry_key].add(key(word))
@@ -57,14 +60,22 @@ def build(source, output):
         raise FileExistsError(output)
     with sqlite3.connect(output) as db:
         db.executescript("""
-            CREATE TABLE entries (id INTEGER PRIMARY KEY, headword TEXT NOT NULL, part TEXT NOT NULL, gloss TEXT NOT NULL);
+            CREATE TABLE entries (
+                id INTEGER PRIMARY KEY,
+                headword TEXT NOT NULL,
+                part TEXT NOT NULL,
+                gloss TEXT NOT NULL,
+                reflexive_gloss TEXT
+            );
             CREATE TABLE forms (
                 spelling TEXT NOT NULL, entry_id INTEGER NOT NULL,
                 PRIMARY KEY (spelling, entry_id)
             ) WITHOUT ROWID;
         """)
         for entry_id, (entry_key, (headword, meanings)) in enumerate(entries.items(), start=1):
-            db.execute("INSERT INTO entries VALUES (?, ?, ?, ?)", (entry_id, headword, entry_key[1], "\n".join(meanings)))
+            db.execute("INSERT INTO entries VALUES (?, ?, ?, ?, ?)", (
+                entry_id, headword, entry_key[1], "\n".join(meanings), reflexive_glosses.get(entry_key),
+            ))
             variants = spellings[entry_key] | indirect_forms[entry_key]
             db.executemany("INSERT INTO forms VALUES (?, ?)", ((spelling, entry_id) for spelling in sorted(variants)))
         db.execute("ANALYZE")

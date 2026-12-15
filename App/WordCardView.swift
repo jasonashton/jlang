@@ -44,7 +44,7 @@ struct ReaderTypography: Equatable {
 
     func text(
         from sentences: ArraySlice<String>, startingParagraphs: Set<Int>, highlighted: Int? = nil,
-        withWords: Bool
+        withWords: Bool, glosses: [String: ReadingVocabulary] = [:]
     ) -> NSAttributedString {
         let text = NSMutableAttributedString()
         let attributes = self.attributes
@@ -60,8 +60,32 @@ struct ReaderTypography: Equatable {
                                       range: NSRange(location: 0, length: fragment.length))
             }
             if withWords {
-                for range in WordForms.ranges(in: sentence) {
-                    fragment.addAttribute(.readerWord, value: String(sentence[range]), range: NSRange(range, in: sentence))
+                let words = WordForms.ranges(in: sentence)
+                for offset in words.indices.reversed() {
+                    let range = words[offset]
+                    let form = String(sentence[range])
+                    let location = NSRange(range, in: sentence)
+                    if let vocabulary = glosses[WordForms.key(for: form)] {
+                        let reflexive = [offset - 1, offset + 1].contains { neighbor in
+                            guard words.indices.contains(neighbor), sentence[words[neighbor]].lowercased() == "się" else {
+                                return false
+                            }
+                            let left = words[min(neighbor, offset)]
+                            let right = words[max(neighbor, offset)]
+                            return sentence[left.upperBound..<right.lowerBound].allSatisfy(\.isWhitespace)
+                        }
+                        if let gloss = vocabulary.wordGloss(for: form, hasAdjacentReflexivePronoun: reflexive) {
+                            var style = fragment.attributes(at: location.location, effectiveRange: nil)
+                            let original = font.uiFont(size: size)
+                            let glossSize = max(11, size * 0.72)
+                            style[.font] = original.fontDescriptor.withSymbolicTraits(.traitItalic)
+                                .map { UIFont(descriptor: $0, size: glossSize) } ?? UIFont.italicSystemFont(ofSize: glossSize)
+                            style[.readerWord] = form
+                            fragment.replaceCharacters(in: location, with: NSAttributedString(string: gloss, attributes: style))
+                            continue
+                        }
+                    }
+                    fragment.addAttribute(.readerWord, value: form, range: location)
                 }
             }
             text.append(fragment)
@@ -70,6 +94,10 @@ struct ReaderTypography: Equatable {
     }
 
     func fits(_ sentences: ArraySlice<String>, paragraphs: Set<Int>, width: CGFloat, height: CGFloat) -> Bool {
+        textHeight(for: sentences, paragraphs: paragraphs, width: width) <= height
+    }
+
+    func textHeight(for sentences: ArraySlice<String>, paragraphs: Set<Int>, width: CGFloat) -> CGFloat {
         let text = self.text(from: sentences, startingParagraphs: paragraphs, withWords: false)
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
@@ -78,7 +106,7 @@ struct ReaderTypography: Equatable {
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
         manager.ensureLayout(for: container)
-        return ceil(manager.usedRect(for: container).height) <= height
+        return ceil(manager.usedRect(for: container).height)
     }
 }
 
@@ -89,13 +117,13 @@ struct TappableReadingText: UIViewRepresentable {
     let typography: ReaderTypography
     var highlightsUnknownWords = true
     var wordMarks: [String: WordMark] = [:]
-    var glosses: [String: String] = [:]
+    var glosses: [String: ReadingVocabulary] = [:]
     var selectedWord: ReaderWord?
     let openWord: (ReaderWord) -> Void
 
     func makeUIView(context: Context) -> ReaderTextContainer {
         let storage = NSTextStorage()
-        let layout = GlossLayoutManager()
+        let layout = ReaderLayoutManager()
         let container = NSTextContainer()
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
@@ -118,12 +146,13 @@ struct TappableReadingText: UIViewRepresentable {
         view.openWord = openWord
         let coordinator = context.coordinator
         let content = TextContent(sentences: sentences, startingParagraphs: startingParagraphs,
-                                  highlighted: highlighted, typography: typography)
+                                  highlighted: highlighted, typography: typography, glosses: glosses)
         let textChanged = coordinator.content != content
         if textChanged {
             coordinator.content = content
             view.attributedText = typography.text(
-                from: sentences, startingParagraphs: startingParagraphs, highlighted: highlighted, withWords: true
+                from: sentences, startingParagraphs: startingParagraphs, highlighted: highlighted, withWords: true,
+                glosses: glosses
             )
             let storage = view.textStorage
             coordinator.words.removeAll(keepingCapacity: true)
@@ -169,16 +198,8 @@ struct TappableReadingText: UIViewRepresentable {
             coordinator.defaultMark = defaultMark
         }
 
-        let layout = view.layoutManager as? GlossLayoutManager
+        let layout = view.layoutManager as? ReaderLayoutManager
         layout?.selectWord(selectedWord?.textViewID == view.id ? selectedWord?.range : nil)
-
-        if textChanged || coordinator.glosses != glosses {
-            coordinator.glosses = glosses
-            layout?.replacements = glosses.isEmpty ? [] : coordinator.words.compactMap { word in
-                glosses[word.key].map { .init(characters: word.range, text: $0) }
-            }
-            layout?.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: view.textStorage.length))
-        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ReaderTextContainer, context: Context) -> CGSize? {
@@ -194,6 +215,7 @@ struct TappableReadingText: UIViewRepresentable {
         let startingParagraphs: Set<Int>
         let highlighted: Int?
         let typography: ReaderTypography
+        let glosses: [String: ReadingVocabulary]
     }
 
     final class Coordinator {
@@ -207,7 +229,6 @@ struct TappableReadingText: UIViewRepresentable {
         var words: [WordRun] = []
         var wordMarks: [String: WordMark] = [:]
         var defaultMark = WordMark.unknown
-        var glosses: [String: String] = [:]
     }
 }
 
@@ -291,13 +312,7 @@ private final class ReaderTextElement: UIAccessibilityElement {
     }
 }
 
-private final class GlossLayoutManager: NSLayoutManager {
-    struct Replacement {
-        let characters: NSRange
-        let text: String
-    }
-
-    var replacements: [Replacement] = []
+private final class ReaderLayoutManager: NSLayoutManager {
     private var selectedWord: NSRange?
 
     func selectWord(_ range: NSRange?) {
@@ -326,46 +341,6 @@ private final class GlossLayoutManager: NSLayoutManager {
             let path = UIBezierPath(roundedRect: outline, cornerRadius: 4)
             path.lineWidth = 1.5
             path.stroke()
-        }
-    }
-
-    override func drawGlyphs(forGlyphRange range: NSRange, at origin: CGPoint) {
-        guard !replacements.isEmpty, let container = textContainers.first, let storage = textStorage else {
-            super.drawGlyphs(forGlyphRange: range, at: origin)
-            return
-        }
-
-        var nextGlyph = range.location
-        for item in replacements {
-            let glyphs = glyphRange(forCharacterRange: item.characters, actualCharacterRange: nil)
-            guard glyphs.length > 0, glyphs.location >= nextGlyph, NSMaxRange(glyphs) <= NSMaxRange(range),
-                  lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
-                    == lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil).minY,
-                  let original = storage.attribute(.font, at: item.characters.location, effectiveRange: nil) as? UIFont else { continue }
-            let rect = boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
-            let baseSize = max(11, original.pointSize * 0.72)
-            let descriptor = original.fontDescriptor.withSymbolicTraits(.traitItalic)
-            func attributes(size: CGFloat) -> [NSAttributedString.Key: Any] {
-                let font = descriptor.map { UIFont(descriptor: $0, size: size) } ?? UIFont.italicSystemFont(ofSize: size)
-                return [.font: font, .foregroundColor: UIColor(Paper.ink)]
-            }
-
-            let gloss = item.text as NSString
-            let initial = gloss.size(withAttributes: attributes(size: baseSize))
-            guard initial.width > 0 else { continue }
-            let pointSize = min(baseSize, baseSize * max(0, rect.width - 1) / initial.width)
-            guard pointSize >= 11 else { continue }
-            let style = attributes(size: pointSize)
-            let size = gloss.size(withAttributes: style)
-            if nextGlyph < glyphs.location {
-                super.drawGlyphs(forGlyphRange: NSRange(location: nextGlyph, length: glyphs.location - nextGlyph), at: origin)
-            }
-            gloss.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), withAttributes: style)
-            nextGlyph = NSMaxRange(glyphs)
-        }
-
-        if nextGlyph < NSMaxRange(range) {
-            super.drawGlyphs(forGlyphRange: NSRange(location: nextGlyph, length: NSMaxRange(range) - nextGlyph), at: origin)
         }
     }
 }

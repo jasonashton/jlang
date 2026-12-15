@@ -160,12 +160,34 @@ final class ReaderTests: XCTestCase {
         let ambiguous = lookup["piec"] ?? []
         XCTAssertGreaterThan(ambiguous.count, 1)
         XCTAssertEqual(lookup["no-match-xyz"], [])
-        XCTAssertNotNil(ReadingVocabulary(card: WordCard(), meanings: dog).wordGloss)
-        XCTAssertNil(ReadingVocabulary(card: WordCard(), meanings: ambiguous).wordGloss)
-        XCTAssertEqual(ReadingVocabulary(card: WordCard(meaning: " a  dog "), meanings: dog).wordGloss, "a dog")
+        XCTAssertEqual(ReadingVocabulary(card: WordCard(), meanings: dog).wordGloss(for: "psa"), "dog")
+        XCTAssertNil(ReadingVocabulary(card: WordCard(), meanings: ambiguous).wordGloss(for: "piec"))
+        XCTAssertEqual(ReadingVocabulary(card: WordCard(meaning: " a  dog "), meanings: dog).wordGloss(for: "psa"), "a dog")
         for state in [WordCard.Status.learned, .ignored] {
-            XCTAssertNil(ReadingVocabulary(card: WordCard(meaning: "dog", status: state), meanings: dog).wordGloss)
+            XCTAssertNil(ReadingVocabulary(card: WordCard(meaning: "dog", status: state), meanings: dog).wordGloss(for: "psa"))
         }
+    }
+
+    func testHoldGlossMergesMatchingEntriesAndFindsMissingParticiples() {
+        let forms: Set<String> = ["nucił", "wepchnąć", "wrzeszczącego", "krzyczącego", "wyrwała", "uczyła", "twoim"]
+        let lookup = PolishDictionary.meanings(forSpellings: forms)
+        func gloss(_ form: String, reflexive: Bool = false) -> String? {
+            ReadingVocabulary(card: WordCard(), meanings: lookup[form] ?? [])
+                .wordGloss(for: form, hasAdjacentReflexivePronoun: reflexive)
+        }
+
+        XCTAssertEqual(gloss("nucił"), "hum")
+        XCTAssertEqual(lookup["wepchnąć"]?.count, 3)
+        XCTAssertEqual(gloss("wepchnąć"), "push in")
+        XCTAssertEqual(lookup["wrzeszczącego"]?.map(\.headword), ["wrzeszczeć"])
+        XCTAssertEqual(gloss("wrzeszczącego"), "bawl")
+        XCTAssertTrue(lookup["krzyczącego"]?.contains { $0.headword == "krzyczeć" } == true)
+        XCTAssertEqual(gloss("krzyczącego"), "shout")
+        XCTAssertEqual(gloss("wyrwała", reflexive: true), "get away")
+        XCTAssertEqual(gloss("wyrwała"), "pull out")
+        XCTAssertEqual(gloss("uczyła", reflexive: true), "learn")
+        XCTAssertEqual(gloss("uczyła"), "teach")
+        XCTAssertEqual(gloss("twoim"), "your")
     }
 
     func testSuppliedEPUBs() async throws {
