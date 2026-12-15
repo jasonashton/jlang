@@ -30,6 +30,8 @@ final class ReaderModel {
     var errorMessage: String?
     private var metadataAttempts: Set<String> = []
     private var wolneLekturyCatalog: WolneLekturyCatalog?
+    private var wolneLekturyDescriptions: [URL: [String]] = [:]
+    var wolneLekturyEnglishTitles: [String: String] = [:]
     private(set) var metadataInProgress: Set<String> = []
     private(set) var vocabularyRevision = 0
     private(set) var studyProgress = DailyStudyProgress()
@@ -76,6 +78,13 @@ final class ReaderModel {
         let catalog = try await WolneLektury.catalog()
         wolneLekturyCatalog = catalog
         return catalog
+    }
+
+    func wolneLekturyDescription(at url: URL) async throws -> [String] {
+        if let paragraphs = wolneLekturyDescriptions[url] { return paragraphs }
+        let paragraphs = try await WolneLektury.description(at: url)
+        wolneLekturyDescriptions[url] = paragraphs
+        return paragraphs
     }
 
     func importWolneLekturyBook(_ book: WolneLekturyBook) async throws {
