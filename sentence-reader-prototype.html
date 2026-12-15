@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>jlang sentence reader prototype</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; }
+  button { color: inherit; font: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  button:disabled { cursor: default; opacity: .45; }
+  [hidden] { display: none !important; }
+  .reader {
+    --paper: #191a1b;
+    --panel: #252728;
+    --ink: #ece9e1;
+    --muted-ink: #bbb9b2;
+    --line: #575853;
+    max-width: 460px;
+    margin: 0 auto;
+    padding: 18px 20px 22px;
+    background: var(--paper);
+    color: var(--ink);
+    border-radius: 16px;
+  }
+  .reader.red {
+    --paper: #180807;
+    --panel: #27100e;
+    --ink: #ffa18b;
+    --muted-ink: #e38774;
+    --line: #945348;
+  }
+  .book, .controls { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .quiet { color: var(--muted-ink); font-size: 13px; }
+  .control {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+  .stage {
+    min-height: 200px;
+    display: grid;
+    align-items: end;
+    padding-bottom: 14px;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: pan-y pinch-zoom;
+  }
+  .passage { font: clamp(24px, 7vw, 30px)/1.6 Georgia, serif; margin: 0; }
+  .word { position: relative; background: transparent; border: 0; padding: 0 1px; }
+  .word[data-status="unknown"] .polish { text-decoration: underline solid; }
+  .word[data-status="learning"] .polish { text-decoration: underline dashed; }
+  .word[data-status="previously-unknown"] .polish { text-decoration: underline dotted; }
+  .word .polish { text-underline-offset: .19em; text-decoration-thickness: 1px; }
+  .word[aria-pressed="true"] { outline: 1px solid var(--ink); border-radius: 4px; }
+  .gloss {
+    display: none;
+    position: absolute;
+    inset: 0;
+    place-content: center;
+    padding: 1px 2px;
+    font: italic max(13px, .68em)/1.08 Georgia, serif;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+  .glossing .word:has(> .gloss) .polish { visibility: hidden; }
+  .glossing .gloss { display: grid; }
+  .translation-slot {
+    min-height: 80px;
+    padding: 2px 0 12px;
+    color: var(--muted-ink);
+  }
+  .translation-slot p { margin: 0; font: 18px/1.4 Georgia, serif; }
+  .translation-slot [aria-hidden="true"] { visibility: hidden; }
+  .helper { margin: 0 0 10px; }
+  .details {
+    padding: 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    margin: 10px 0;
+  }
+  .details p { margin: 4px 0 0; }
+  .details button { float: right; }
+  .translate { width: 100%; text-align: left; }
+  .controls { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+  @media (max-width: 350px) {
+    .reader { padding-inline: 12px; }
+  }
+</style>
+</head>
+<body>
+<!-- Throwaway prototype for press-and-hold word glosses and a separate sentence translation. -->
+<main class="reader" id="reader">
+  <header class="book"><strong>Podróż o świcie</strong><button class="control" id="red" aria-pressed="false">Red preview</button></header>
+  <div class="stage" id="stage" role="region" aria-label="Current sentence" aria-describedby="hint" tabindex="0" aria-keyshortcuts="Space">
+    <p id="passage" class="passage" lang="pl"></p>
+  </div>
+  <div class="translation-slot"><p id="translation" lang="en" aria-hidden="true"></p></div>
+  <p id="hint" class="quiet helper">Hold the reading area for word glosses.</p>
+  <aside id="lookup" class="details" aria-live="polite" hidden>
+    <button id="close" class="control" aria-label="Close word definition">×</button>
+    <strong id="headword" lang="pl"></strong>
+    <p id="meaning"></p>
+  </aside>
+  <button id="translate" class="control translate" aria-controls="translation" aria-expanded="false">Translate sentence</button>
+  <nav class="controls" aria-label="Sentence navigation">
+    <button id="prev" class="control">← Previous</button>
+    <span id="position" class="quiet" aria-live="polite"></span>
+    <button id="next" class="control">Next →</button>
+  </nav>
+</main>
+<script>
+const sentences = [
+  {
+    translation: "The train set off just before dawn.",
+    words: [["Pociąg", "train"], ["ruszył", "set off", "learning"], ["tuż", "just"], ["przed", "before"], ["świtem.", "dawn", "unknown"]]
+  },
+  {
+    translation: "When it began to get light outside the window, Marta opened a book.",
+    words: [
+      ["Kiedy", "when"], ["za", "behind"], ["oknem", "window", "previously-unknown"], ["zaczęło", "began", "learning"],
+      ["się", "part of zacząć się — to start"], ["rozjaśniać,", "get light", "unknown"],
+      ["Marta", "Marta"], ["otworzyła", "opened", "learning"], ["książkę.", "a book"]
+    ]
+  },
+  {
+    translation: "On the first page she found a dried leaf.",
+    words: [["Na", "on"], ["pierwszej", "first"], ["stronie", "page"], ["znalazła", "found", "learning"], ["zasuszony", "dried", "unknown"], ["liść.", "leaf"]]
+  }
+];
+
+const reader = document.querySelector("#reader");
+const stage = document.querySelector("#stage");
+const passage = document.querySelector("#passage");
+const lookup = document.querySelector("#lookup");
+const headword = document.querySelector("#headword");
+const meaning = document.querySelector("#meaning");
+const translate = document.querySelector("#translate");
+const translation = document.querySelector("#translation");
+const red = document.querySelector("#red");
+const prev = document.querySelector("#prev");
+const next = document.querySelector("#next");
+const position = document.querySelector("#position");
+
+let current = 1;
+let selected = null;
+let press = null;
+let suppressTap = false;
+let keyboardGlosses = false;
+
+function glosses(visible) {
+  stage.classList.toggle("glossing", visible);
+  passage.querySelectorAll(".gloss").forEach(label => {
+    label.setAttribute("aria-hidden", String(!visible));
+  });
+}
+
+function showLookup(button) {
+  selected?.setAttribute("aria-pressed", "false");
+  selected = button;
+  lookup.hidden = !button;
+  if (!button) return;
+  const [word, definition] = sentences[current].words[Number(button.dataset.word)];
+  button.setAttribute("aria-pressed", "true");
+  headword.textContent = word.replace(/[.,]$/, "");
+  meaning.textContent = definition;
+}
+
+function showTranslation(visible) {
+  translate.setAttribute("aria-expanded", String(visible));
+  translate.textContent = visible ? "Hide sentence translation" : "Translate sentence";
+  translation.setAttribute("aria-hidden", String(!visible));
+}
+
+function renderSentence() {
+  showLookup(null);
+  showTranslation(false);
+  keyboardGlosses = false;
+  glosses(false);
+  const sentence = sentences[current];
+  passage.innerHTML = sentence.words.map(([word, definition, status], index) => {
+    const showsGloss = status === "unknown" || status === "learning";
+    return `<button class="word" data-word="${index}" aria-pressed="false"${status ? ` data-status="${status}"` : ""}><span class="polish">${word}</span>${showsGloss ? `<span class="gloss" lang="en" aria-hidden="true">${definition}</span>` : ""}</button>`;
+  }).join(" ");
+  translation.textContent = sentence.translation;
+  position.textContent = `${current + 1} / ${sentences.length}`;
+  prev.disabled = current === 0;
+  next.disabled = current === sentences.length - 1;
+}
+
+function finishPress(event) {
+  if (!press || press.id !== event.pointerId) return;
+  clearTimeout(press.timer);
+  press = null;
+  glosses(keyboardGlosses);
+}
+
+stage.addEventListener("pointerdown", event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  suppressTap = false;
+  press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  press.timer = setTimeout(() => {
+    suppressTap = true;
+    glosses(true);
+  }, 350);
+});
+window.addEventListener("pointermove", event => {
+  if (!press || press.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) finishPress(event);
+});
+window.addEventListener("pointerup", finishPress);
+window.addEventListener("pointercancel", finishPress);
+window.addEventListener("blur", () => {
+  if (press) finishPress({ pointerId: press.id });
+});
+stage.addEventListener("contextmenu", event => event.preventDefault());
+stage.addEventListener("click", event => {
+  if (suppressTap && event.detail > 0) return;
+  const word = event.target.closest("[data-word]");
+  if (word) showLookup(word === selected ? null : word);
+});
+stage.addEventListener("keydown", event => {
+  if (event.target !== stage || event.code !== "Space" || event.repeat) return;
+  event.preventDefault();
+  keyboardGlosses = !keyboardGlosses;
+  glosses(keyboardGlosses);
+});
+document.querySelector("#close").addEventListener("click", () => {
+  const button = selected;
+  showLookup(null);
+  button?.focus();
+});
+translate.addEventListener("click", () => showTranslation(translate.getAttribute("aria-expanded") === "false"));
+red.addEventListener("click", () => {
+  red.setAttribute("aria-pressed", String(reader.classList.toggle("red")));
+});
+prev.addEventListener("click", () => {
+  current -= 1;
+  renderSentence();
+  if (prev.disabled) next.focus();
+});
+next.addEventListener("click", () => {
+  current += 1;
+  renderSentence();
+  if (next.disabled) prev.focus();
+});
+renderSentence();
+</script>
+</body>
+</html>
