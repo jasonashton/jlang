@@ -120,13 +120,16 @@ struct PaginatedReadingView: View {
                             studyInteraction()
                             toggleChapterListening()
                         } label: {
-                            Label(chapterAudioState.title, systemImage: chapterAudioState.icon)
+                            let loading = speech.playing == .readingChapter && speech.isLoading
+                                && chapterAudioState == .playing
+                            Label(chapterAudioState.title, systemImage: loading ? "ellipsis" : chapterAudioState.icon)
                                 .labelStyle(.iconOnly)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .disabled(isBusy)
                         .accessibilityIdentifier("chapterListening")
+                        .modifier(SpeechPlaybackAlert(speech: speech, target: .readingChapter))
 
                         SpeechPlaybackButton(
                             speech: speech,

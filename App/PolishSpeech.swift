@@ -38,6 +38,11 @@ enum SpeechSpeed: String, CaseIterable {
     }
 }
 
+enum PolishVoiceProvider: String, CaseIterable {
+    case apple = "Apple"
+    case elevenLabs = "ElevenLabs"
+}
+
 @MainActor
 @Observable
 final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
@@ -48,14 +53,21 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         case reviewWord
         case reviewSentence
         case preview
+        case applePreview
+        case elevenLabsPreview
     }
 
     static let voiceKey = "polishSpeechVoice"
     static let speedKey = "polishSpeechSpeed"
+    static let providerKey = "polishVoiceProvider"
 
     private(set) var voices: [AVSpeechSynthesisVoice] = []
     private(set) var playing: Target?
+    private(set) var isLoading = false
+    private var failure: (target: Target, message: String)?
 
+    @ObservationIgnored private let elevenLabs = ElevenLabsPlayback()
+    @ObservationIgnored private var usesElevenLabs = false
     @ObservationIgnored private var utteranceID: ObjectIdentifier?
     @ObservationIgnored private var completion: ((Bool) -> Void)?
     @ObservationIgnored private lazy var synthesizer: AVSpeechSynthesizer = {
@@ -88,24 +100,46 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         return voice.name.localizedCaseInsensitiveContains(quality) ? voice.name : "\(voice.name) · \(quality)"
     }
 
-    func toggle(_ target: Target, text: String) -> Bool {
+    func toggle(_ target: Target, text: String) {
         if playing == target {
-            stop()
-            return true
+            stop(target)
+        } else {
+            play(target, text: text)
         }
-        return play(target, text: text)
     }
 
-    func play(_ target: Target, text: String, completion: ((Bool) -> Void)? = nil) -> Bool {
+    func play(_ target: Target, text: String, completion: ((Bool) -> Void)? = nil) {
         stop()
-        if voices.isEmpty { refreshVoices() }
-
+        failure = nil
         let defaults = UserDefaults.standard
+        let speed = defaults.string(forKey: Self.speedKey).flatMap(SpeechSpeed.init(rawValue:)) ?? .normal
+        let provider = defaults.string(forKey: Self.providerKey).flatMap(PolishVoiceProvider.init(rawValue:)) ?? .apple
+        if target == .elevenLabsPreview || (target != .applePreview && provider == .elevenLabs) {
+            usesElevenLabs = true
+            playing = target
+            isLoading = true
+            self.completion = completion
+            elevenLabs.play(text: text, speed: speed, onReady: { [weak self] in self?.isLoading = false }) { [weak self] result in
+                guard let self else { return }
+                let callback = clearPlayback()
+                switch result {
+                case .success:
+                    callback?(true)
+                case .failure(let error):
+                    failure = (target, error.localizedDescription)
+                    callback?(false)
+                }
+            }
+            return
+        }
+
+        if voices.isEmpty { refreshVoices() }
         let identifier = defaults.string(forKey: Self.voiceKey)
         guard let voice = voices.first(where: { $0.identifier == identifier }) ?? voices.first else {
-            return false
+            failure = (target, "Download a Polish voice in iPhone Settings under Accessibility → Read & Speak → Voices.")
+            completion?(false)
+            return
         }
-        let speed = defaults.string(forKey: Self.speedKey).flatMap(SpeechSpeed.init(rawValue:)) ?? .normal
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
         utterance.rate = speed.rate
@@ -113,22 +147,49 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         self.completion = completion
         playing = target
         synthesizer.speak(utterance)
-        return true
     }
 
     func pause(_ target: Target) -> Bool {
-        playing == target && synthesizer.pauseSpeaking(at: .immediate)
+        guard playing == target else { return false }
+        if usesElevenLabs {
+            elevenLabs.pause()
+            return true
+        }
+        return synthesizer.pauseSpeaking(at: .immediate)
     }
 
     func resume(_ target: Target) -> Bool {
-        playing == target && synthesizer.continueSpeaking()
+        guard playing == target else { return false }
+        if usesElevenLabs {
+            elevenLabs.resume()
+            return true
+        }
+        return synthesizer.continueSpeaking()
     }
 
     func stop(_ target: Target? = nil, reportsCancellation: Bool = true) {
         guard let playing, target == nil || playing == target else { return }
+        let wasElevenLabs = usesElevenLabs
         let callback = clearPlayback()
-        synthesizer.stopSpeaking(at: .immediate)
+        if wasElevenLabs {
+            elevenLabs.stop()
+        } else {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
         if reportsCancellation { callback?(false) }
+    }
+
+    func resetElevenLabsAudio() {
+        if usesElevenLabs { stop() }
+        elevenLabs.clearCache()
+    }
+
+    func errorMessage(for target: Target) -> String? {
+        failure?.target == target ? failure?.message : nil
+    }
+
+    func dismissError(for target: Target) {
+        if failure?.target == target { failure = nil }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
@@ -144,6 +205,8 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         completion = nil
         playing = nil
         utteranceID = nil
+        usesElevenLabs = false
+        isLoading = false
         return callback
     }
 
@@ -162,15 +225,16 @@ struct SpeechPlaybackButton: View {
     let title: String
     var showsTitle = false
     var onInteraction: (() -> Void)?
-    @State private var showsMissingVoice = false
 
     var body: some View {
         let playing = speech.playing == target
+        let loading = playing && speech.isLoading
         Button {
             onInteraction?()
-            showsMissingVoice = !speech.toggle(target, text: text)
+            speech.toggle(target, text: text)
         } label: {
-            let label = Label(playing ? "Stop speech" : title, systemImage: playing ? "stop.fill" : "speaker.wave.2")
+            let label = Label(loading ? "Cancel voice request" : playing ? "Stop speech" : title,
+                              systemImage: loading ? "ellipsis" : playing ? "stop.fill" : "speaker.wave.2")
             if showsTitle {
                 label
             } else {
@@ -179,11 +243,26 @@ struct SpeechPlaybackButton: View {
                     .contentShape(Rectangle())
             }
         }
-        .alert("Polish voice unavailable", isPresented: $showsMissingVoice) {
+        .modifier(SpeechPlaybackAlert(speech: speech, target: target))
+        .onDisappear {
+            speech.stop(target)
+            speech.dismissError(for: target)
+        }
+    }
+}
+
+struct SpeechPlaybackAlert: ViewModifier {
+    let speech: PolishSpeech
+    let target: PolishSpeech.Target
+
+    func body(content: Content) -> some View {
+        content.alert("Polish audio", isPresented: Binding(
+            get: { speech.errorMessage(for: target) != nil },
+            set: { if !$0 { speech.dismissError(for: target) } }
+        )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Download a Polish voice in iPhone Settings under Accessibility → Read & Speak → Voices, then try again.")
+            Text(speech.errorMessage(for: target) ?? "")
         }
-        .onDisappear { speech.stop(target) }
     }
 }

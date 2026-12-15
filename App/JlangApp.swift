@@ -140,17 +140,13 @@ final class ReaderModel {
         let position = session.entry.position
         let sentence = session.book.chapters[position.chapter].sentences[position.sentence]
         speech.stop(.readingChapter, reportsCancellation: false)
-        let didStart = speech.play(.readingChapter, text: sentence) { [weak self] finished in
+        speech.play(.readingChapter, text: sentence) { [weak self] finished in
             guard let self, chapterPlayback?.id == playback.id else { return }
             if finished {
                 Task { await self.advanceAfterListening(from: position, playbackID: playback.id) }
             } else {
                 stopChapterListening()
             }
-        }
-        if !didStart {
-            stopChapterListening()
-            errorMessage = "Download a Polish voice in iPhone Settings under Accessibility → Read & Speak → Voices, then try again."
         }
     }
 

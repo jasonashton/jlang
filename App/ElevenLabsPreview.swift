@@ -5,11 +5,10 @@ import SwiftUI
 struct ElevenLabsPreviewView: View {
     let speech: PolishSpeech
     let sample: String
-    let speed: SpeechSpeed
 
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("elevenLabsPreviewVoiceID") private var voiceID = ""
-    @State private var preview = ElevenLabsPreview()
+    @AppStorage(ElevenLabsPlayback.voiceIDKey) private var voiceID = ""
+    @AppStorage(PolishSpeech.providerKey) private var voiceProvider = PolishVoiceProvider.apple
     @State private var keyDraft = ""
     @State private var hasKey = false
     @State private var keyError: String?
@@ -33,25 +32,12 @@ struct ElevenLabsPreviewView: View {
 
             Section {
                 Text(sample).font(.system(.body, design: .serif))
-                SpeechPlaybackButton(speech: speech, target: .preview, text: sample,
-                                     title: "Play Apple sample", showsTitle: true, onInteraction: preview.stop)
-                Button {
-                    if preview.isLoading || preview.isPlaying {
-                        preview.stop()
-                    } else {
-                        speech.stop(.preview)
-                        preview.play(sample: sample, voiceID: voiceID, speed: speed)
-                    }
-                } label: {
-                    if preview.isLoading {
-                        Label("Cancel generation", systemImage: "xmark.circle")
-                    } else {
-                        Label(preview.isPlaying ? "Stop ElevenLabs sample" : "Play ElevenLabs sample",
-                              systemImage: preview.isPlaying ? "stop.fill" : "speaker.wave.2")
-                    }
-                }
+                SpeechPlaybackButton(speech: speech, target: .applePreview, text: sample,
+                                     title: "Play Apple sample", showsTitle: true)
+                SpeechPlaybackButton(speech: speech, target: .elevenLabsPreview, text: sample,
+                                     title: "Play ElevenLabs sample", showsTitle: true)
                 .disabled(!hasKey || voiceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if let error = keyError ?? preview.errorMessage {
+                if let error = keyError {
                     Text(error).font(.footnote).foregroundStyle(Paper.secondary)
                 }
             } header: {
@@ -66,11 +52,10 @@ struct ElevenLabsPreviewView: View {
         .navigationTitle("ElevenLabs preview")
         .navigationBarTitleDisplayMode(.inline)
         .task { readKeyStatus() }
-        .onChange(of: voiceID) { _, _ in preview.stop() }
+        .onChange(of: voiceID) { _, _ in speech.stop(.elevenLabsPreview) }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { preview.stop() }
+            if phase != .active { speech.stop(.elevenLabsPreview) }
         }
-        .onDisappear { preview.stop() }
     }
 
     private func readKeyStatus() {
@@ -83,13 +68,14 @@ struct ElevenLabsPreviewView: View {
     }
 
     private func updateKey(remove: Bool = false) {
-        preview.clearCache()
         do {
             if remove {
                 try ElevenLabsKeychain.remove()
+                voiceProvider = .apple
             } else {
                 try ElevenLabsKeychain.save(keyDraft.trimmingCharacters(in: .whitespacesAndNewlines))
             }
+            speech.resetElevenLabsAudio()
             keyDraft = ""
             readKeyStatus()
         } catch {
@@ -98,84 +84,109 @@ struct ElevenLabsPreviewView: View {
     }
 }
 
-@Observable
 @MainActor
-private final class ElevenLabsPreview: NSObject, AVAudioPlayerDelegate {
-    private(set) var isLoading = false
-    private(set) var isPlaying = false
-    private(set) var errorMessage: String?
+final class ElevenLabsPlayback: NSObject, AVAudioPlayerDelegate {
+    static let voiceIDKey = "elevenLabsPreviewVoiceID"
 
-    @ObservationIgnored private var request: Task<Void, Never>?
-    @ObservationIgnored private var player: AVAudioPlayer?
-    @ObservationIgnored private var cachedSample: (voiceID: String, audio: Data)?
+    private var request: Task<Void, Never>?
+    private var player: AVAudioPlayer?
+    private var isPaused = false
+    private var ownsAudioSession = false
+    private var completion: ((Result<Void, Error>) -> Void)?
+    private let cache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = 16 * 1024 * 1024
+        cache.countLimit = 64
+        return cache
+    }()
 
-    func play(sample: String, voiceID: String, speed: SpeechSpeed) {
+    func play(
+        text: String, speed: SpeechSpeed, onReady: @escaping () -> Void,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
         stop()
-        errorMessage = nil
-        let voiceID = voiceID.trimmingCharacters(in: .whitespacesAndNewlines)
-        isLoading = true
+        self.completion = completion
+        let voiceID = (UserDefaults.standard.string(forKey: Self.voiceIDKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cacheKey = "\(voiceID)\n\(text)" as NSString
         request = Task {
             do {
                 let data: Data
-                if let cachedSample, cachedSample.voiceID == voiceID {
-                    data = cachedSample.audio
+                if let cached = cache.object(forKey: cacheKey) {
+                    data = cached as Data
                 } else {
                     guard let key = try ElevenLabsKeychain.read() else { throw ElevenLabsPreviewError.missingKey }
-                    data = try await ElevenLabsSpeech.sample(text: sample, voiceID: voiceID, apiKey: key)
+                    data = try await ElevenLabsSpeech.sample(text: text, voiceID: voiceID, apiKey: key)
                 }
                 try Task.checkCancellation()
                 let player = try AVAudioPlayer(data: data)
                 player.delegate = self
                 player.enableRate = true
                 player.rate = speed.multiplier
-                let audioSession = AVAudioSession.sharedInstance()
-                try audioSession.setCategory(.playback, options: .mixWithOthers)
-                try audioSession.setActive(true)
-                guard player.play() else {
-                    try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
-                    throw ElevenLabsPreviewError.invalidAudio
-                }
                 self.player = player
-                cachedSample = (voiceID, data)
-                isPlaying = true
+                cache.setObject(data as NSData, forKey: cacheKey, cost: data.count)
+                request = nil
+                if !isPaused { try startAudio(player) }
+                onReady()
             } catch {
                 guard !Task.isCancelled else { return }
-                errorMessage = error.localizedDescription
+                finish(.failure(error))
             }
-            isLoading = false
-            request = nil
         }
+    }
+
+    func pause() {
+        isPaused = true
+        player?.pause()
+    }
+
+    func resume() {
+        isPaused = false
+        guard let player else { return }
+        do { try startAudio(player) }
+        catch { finish(.failure(error)) }
     }
 
     func stop() {
         request?.cancel()
         request = nil
-        if let player {
-            player.stop()
-            endAudio()
+        completion = nil
+        isPaused = false
+        player?.stop()
+        player = nil
+        if ownsAudioSession {
+            ownsAudioSession = false
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
-        isLoading = false
     }
 
     func clearCache() {
-        stop()
-        cachedSample = nil
-        errorMessage = nil
+        cache.removeAllObjects()
+    }
+
+    private func startAudio(_ player: AVAudioPlayer) throws {
+        if !ownsAudioSession {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, options: .mixWithOthers)
+            try session.setActive(true)
+            ownsAudioSession = true
+        }
+        guard player.play() else { throw ElevenLabsPreviewError.invalidAudio }
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         let finishedPlayer = ObjectIdentifier(player)
         Task { @MainActor [weak self] in
             guard let self, let player = self.player, ObjectIdentifier(player) == finishedPlayer else { return }
-            endAudio()
-            if !flag { errorMessage = ElevenLabsPreviewError.invalidAudio.localizedDescription }
+            finish(flag ? .success(()) : .failure(ElevenLabsPreviewError.invalidAudio))
         }
     }
 
-    private func endAudio() {
-        player = nil
-        isPlaying = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    private func finish(_ result: Result<Void, Error>) {
+        let callback = completion
+        request = nil
+        stop()
+        callback?(result)
     }
 }
 

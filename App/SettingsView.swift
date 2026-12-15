@@ -124,6 +124,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("readingMode") private var readingMode = ReaderMode.sentence
     @AppStorage(PolishSpeech.voiceKey) private var voiceIdentifier = ""
+    @AppStorage(PolishSpeech.providerKey) private var voiceProvider = PolishVoiceProvider.apple
     @AppStorage(PolishSpeech.speedKey) private var speechSpeed = SpeechSpeed.normal
     @State private var previewMode = ReaderMode.sentence
     private var preferences = ReaderPreferences()
@@ -203,16 +204,25 @@ struct SettingsView: View {
                 .listRowBackground(Paper.surface)
 
                 Section {
-                    Picker("Voice", selection: $voiceIdentifier) {
-                        Text("Automatic · best available").tag("")
-                        ForEach(model.speech.voices, id: \.identifier) { voice in
-                            Text(PolishSpeech.label(for: voice)).tag(voice.identifier)
-                        }
-                        if !voiceIdentifier.isEmpty && !model.speech.voices.contains(where: { $0.identifier == voiceIdentifier }) {
-                            Text("Saved voice unavailable").tag(voiceIdentifier)
+                    Picker("Voice provider", selection: $voiceProvider) {
+                        ForEach(PolishVoiceProvider.allCases, id: \.self) { provider in
+                            Text(provider.rawValue).tag(provider)
                         }
                     }
-                    .accessibilityIdentifier("polishSpeechVoice")
+                    .accessibilityIdentifier("polishVoiceProvider")
+
+                    if voiceProvider == .apple {
+                        Picker("Apple voice", selection: $voiceIdentifier) {
+                            Text("Automatic · best available").tag("")
+                            ForEach(model.speech.voices, id: \.identifier) { voice in
+                                Text(PolishSpeech.label(for: voice)).tag(voice.identifier)
+                            }
+                            if !voiceIdentifier.isEmpty && !model.speech.voices.contains(where: { $0.identifier == voiceIdentifier }) {
+                                Text("Saved voice unavailable").tag(voiceIdentifier)
+                            }
+                        }
+                        .accessibilityIdentifier("polishSpeechVoice")
+                    }
 
                     Picker("Playback speed", selection: $speechSpeed) {
                         ForEach(SpeechSpeed.allCases, id: \.self) { speed in
@@ -231,13 +241,17 @@ struct SettingsView: View {
                     .accessibilityIdentifier("previewPolishSpeech")
 
                     NavigationLink("ElevenLabs preview") {
-                        ElevenLabsPreviewView(speech: model.speech, sample: Self.speechSample, speed: speechSpeed)
+                        ElevenLabsPreviewView(speech: model.speech, sample: Self.speechSample)
                     }
                     .accessibilityIdentifier("openElevenLabsPreview")
                 } header: {
                     Text("Polish audio")
                 } footer: {
-                    Text("Automatic uses the highest quality available. Download more Polish voices in iPhone Settings → Accessibility → Read & Speak → Voices.")
+                    if voiceProvider == .elevenLabs {
+                        Text("Text you play is sent to ElevenLabs. Generating audio uses your account credits.")
+                    } else {
+                        Text("Automatic uses the highest quality available. Download more Polish voices in iPhone Settings → Accessibility → Read & Speak → Voices.")
+                    }
                 }
                 .listRowBackground(Paper.surface)
 
@@ -287,6 +301,7 @@ struct SettingsView: View {
         .onAppear { previewMode = readingMode }
         .task { model.speech.refreshVoices() }
         .onChange(of: voiceIdentifier) { _, _ in model.speech.stop(.preview) }
+        .onChange(of: voiceProvider) { _, _ in model.speech.stop() }
         .onChange(of: speechSpeed) { _, _ in model.speech.stop(.preview) }
     }
 
