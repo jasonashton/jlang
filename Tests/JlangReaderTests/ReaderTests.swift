@@ -361,6 +361,47 @@ extension ReaderTests {
         XCTAssertEqual(stats.currentStreak, 1)
     }
 
+    func testVocabularyFrequenciesCombineNewEncountersAndExistingBooks() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = directory.appendingPathComponent("library")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try Data(#"{"entries":[],"encounteredForms":["psa"]}"#.utf8)
+            .write(to: library.appendingPathComponent("library.json"))
+        let secondDirectory = directory.appendingPathComponent("second")
+        try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: false)
+        let source = try writeBook(to: directory)
+        let second = try writeBook(to: secondDirectory, addNavigation: true)
+        let store = LibraryStore(directory: library)
+        let first = try await store.importBook(from: source)
+        let forms: Set<String> = ["zażółć", "wracamy", "psa", "psu"]
+        let oneBook = try await store.vocabularyFrequencies(for: forms)
+        XCTAssertEqual(oneBook["zażółć"]?.libraryOccurrences, 1)
+
+        _ = try await store.importBook(from: second)
+        _ = try await store.importBook(from: source)
+        let target = try XCTUnwrap(first.book.position(after: ReadingPosition(sentence: 1)))
+        _ = try await store.move(to: target, passing: 0..<2)
+        _ = try await store.move(to: target, passing: 0..<2)
+        _ = try await store.move(to: ReadingPosition(sentence: 1))
+        _ = try await store.move(to: target, passing: 1..<2)
+
+        let reopened = LibraryStore(directory: library)
+        let counts = try await reopened.vocabularyFrequencies(for: forms)
+        XCTAssertEqual(counts["zażółć"]?.seen, 2)
+        XCTAssertEqual(counts["zażółć"]?.libraryOccurrences, 2)
+        XCTAssertEqual(counts["zażółć"]?.books, 2)
+        XCTAssertEqual(counts["wracamy"]?.seen, 0)
+        XCTAssertEqual(counts["wracamy"]?.books, 2)
+        XCTAssertEqual(counts["psa"]?.seen, 0)
+        XCTAssertEqual(counts["psu"]?.books, 0)
+        let legacy = try await reopened.wordCard(for: "psa")
+        let newlySeen = try await reopened.wordCard(for: "zażółć")
+        XCTAssertEqual(legacy.status, .encountered)
+        XCTAssertEqual(newlySeen.status, .encountered)
+        XCTAssertGreaterThan(counts["zażółć"]?.importance ?? 0, counts["wracamy"]?.importance ?? 0)
+    }
+
     func testVocabularyActivityTracksFirstMilestonesAndCurrentStatus() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

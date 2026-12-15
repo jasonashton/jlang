@@ -45,6 +45,16 @@ public struct SavedVocabularyEntry: Equatable, Identifiable, Sendable {
     public let source: VocabularySource?
 }
 
+public struct VocabularyFrequency: Equatable, Sendable {
+    public let seen: Int
+    public let libraryOccurrences: Int
+    public let books: Int
+
+    public var importance: Double {
+        2 * log1p(Double(seen)) + log1p(Double(libraryOccurrences))
+    }
+}
+
 public struct ReadingVocabulary: Equatable, Sendable {
     public var card: WordCard
     public let meanings: [DictionaryMeaning]
@@ -89,6 +99,7 @@ public struct ReadingVocabulary: Equatable, Sendable {
 
 public enum WordForms {
     private static let pattern = try! NSRegularExpression(pattern: #"[\p{L}][\p{L}\p{M}]*(?:['’‑-][\p{L}][\p{L}\p{M}]*)*"#)
+    private static let polish = Locale(identifier: "pl_PL")
 
     public static func ranges(in text: String) -> [Range<String.Index>] {
         pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
@@ -96,7 +107,16 @@ public enum WordForms {
     }
 
     public static func key(for word: String) -> String {
-        word.lowercased(with: Locale(identifier: "pl_PL")).precomposedStringWithCanonicalMapping
+        word.lowercased(with: polish).precomposedStringWithCanonicalMapping
+    }
+
+    @discardableResult
+    static func count(in text: String, into counts: inout [String: Int]) -> Int {
+        let ranges = ranges(in: text)
+        for range in ranges {
+            counts[key(for: String(text[range])), default: 0] += 1
+        }
+        return ranges.count
     }
 
     // Active adjectival participles use the same stem as the third-person plural.

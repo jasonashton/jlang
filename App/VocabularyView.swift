@@ -5,9 +5,12 @@ struct VocabularyView: View {
     let model: ReaderModel
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("vocabularySort") private var sort = Sort.alphabetical
     @State private var entries: [SavedVocabularyEntry]?
     @State private var matches: [SavedVocabularyEntry] = []
     @State private var loadError: String?
+    @State private var frequencies: [String: VocabularyFrequency]?
+    @State private var frequencyError: String?
     @State private var query = ""
     @State private var filter = Filter.all
     @State private var visibleCount = 150
@@ -28,9 +31,16 @@ struct VocabularyView: View {
         var label: String { status?.vocabularyLabel ?? "All" }
     }
 
+    private enum Sort: String, CaseIterable {
+        case alphabetical = "A–Z"
+        case importance = "Importance"
+    }
+
     private struct Search: Equatable {
         let query: String
         let filter: Filter
+        let sort: Sort
+        let hasFrequencies: Bool
         let revision: Int
     }
 
@@ -55,24 +65,39 @@ struct VocabularyView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: "Search words or saved meanings")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Picker("Sort vocabulary", selection: $sort) {
+                            ForEach(Sort.allCases, id: \.self) { option in
+                                Text(option.rawValue).tag(option)
+                            }
+                        }
+                    } label: {
+                        Label("Sort vocabulary", systemImage: "arrow.up.arrow.down")
+                    }
+                    .accessibilityValue(sort.rawValue)
+                    .accessibilityIdentifier("vocabularySort")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
             .navigationDestination(for: String.self) { spelling in
                 if let entry = entries?.first(where: { $0.id == spelling }) {
-                    VocabularyDetailView(entry: entry, entries: $entries, save: save)
+                    VocabularyDetailView(entry: entry, entries: $entries, frequencies: $frequencies, save: save)
                 }
             }
         }
         .tint(Paper.accent)
         .foregroundStyle(Paper.ink)
         .task { await load() }
-        .task(id: Search(query: query, filter: filter, revision: revision)) {
-            await search(query: query, status: filter.status)
+        .task(id: entries != nil) { await loadFrequencies() }
+        .task(id: Search(query: query, filter: filter, sort: sort, hasFrequencies: frequencies != nil, revision: revision)) {
+            await search(query: query, status: filter.status, sort: sort)
         }
         .onChange(of: filter) { _, _ in visibleCount = 150 }
         .onChange(of: query) { _, _ in visibleCount = 150 }
+        .onChange(of: sort) { _, _ in visibleCount = 150 }
     }
 
     private var list: some View {
@@ -89,6 +114,9 @@ struct VocabularyView: View {
             } else if entries == nil {
                 ProgressView("Loading vocabulary")
                     .listRowBackground(Color.clear)
+            } else if sort == .importance, frequencies == nil, frequencyError == nil {
+                ProgressView("Counting words in your library")
+                    .listRowBackground(Color.clear)
             } else if matches.isEmpty {
                 ContentUnavailableView(
                     query.isEmpty && filter == .all ? "No saved words yet" : "No matching words",
@@ -99,6 +127,10 @@ struct VocabularyView: View {
                 )
                 .listRowBackground(Color.clear)
             } else {
+                if sort == .importance, frequencyError != nil {
+                    Button("Couldn’t load counts. Try again") { Task { await loadFrequencies() } }
+                        .listRowBackground(Paper.surface)
+                }
                 Section {
                     ForEach(matches.prefix(visibleCount)) { entry in
                         NavigationLink(value: entry.id) { row(entry) }
@@ -150,18 +182,35 @@ struct VocabularyView: View {
         }
     }
 
-    private func search(query: String, status: WordCard.Status?) async {
+    private func loadFrequencies() async {
         guard let entries else { return }
+        frequencyError = nil
+        do {
+            let result = try await model.vocabularyFrequencies(for: Set(entries.map(\.id)))
+            if !Task.isCancelled { frequencies = result }
+        } catch {
+            if !Task.isCancelled { frequencyError = error.localizedDescription }
+        }
+    }
+
+    private func search(query: String, status: WordCard.Status?, sort: Sort) async {
+        guard let entries else { return }
+        let frequencies = self.frequencies
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !term.isEmpty {
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
         }
         let result = await Task.detached(priority: .userInitiated) {
-            entries.filter { entry in
+            let filtered = entries.filter { entry in
                 (status == nil || entry.card.status == status)
                     && (term.isEmpty || entry.id.localizedStandardContains(term)
                         || entry.card.meaning.localizedStandardContains(term))
             }
+            guard sort == .importance, let frequencies else { return filtered }
+            // Swift's stable sort preserves alphabetical order for equal scores.
+            return filtered.map { (entry: $0, score: frequencies[$0.id]?.importance ?? 0) }
+                .sorted { $0.score > $1.score }
+                .map(\.entry)
         }.value
         if !Task.isCancelled { matches = result }
     }
@@ -179,6 +228,7 @@ struct VocabularyView: View {
 private struct VocabularyDetailView: View {
     let entry: SavedVocabularyEntry
     @Binding var entries: [SavedVocabularyEntry]?
+    @Binding var frequencies: [String: VocabularyFrequency]?
     let save: (WordCard, String) async throws -> SavedVocabularyEntry
 
     @State private var draft: WordCard
@@ -195,10 +245,12 @@ private struct VocabularyDetailView: View {
 
     init(
         entry: SavedVocabularyEntry, entries: Binding<[SavedVocabularyEntry]?>,
+        frequencies: Binding<[String: VocabularyFrequency]?>,
         save: @escaping (WordCard, String) async throws -> SavedVocabularyEntry
     ) {
         self.entry = entry
         _entries = entries
+        _frequencies = frequencies
         self.save = save
         _draft = State(initialValue: entry.card)
         _savedCard = State(initialValue: entry.card)
@@ -235,6 +287,17 @@ private struct VocabularyDetailView: View {
                             .foregroundStyle(Paper.secondary)
                     }
                     .accessibilityIdentifier("vocabularySource")
+                }
+                .listRowBackground(Paper.surface)
+            }
+
+            if let frequency = frequencies?[entry.id] {
+                Section("Frequency") {
+                    LabeledContent("Seen while reading", value: frequency.seen.formatted())
+                        .accessibilityIdentifier("vocabularySeenCount")
+                    LabeledContent("In your library",
+                                   value: "\(frequency.libraryOccurrences.formatted()) in \(frequency.books.formatted()) \(frequency.books == 1 ? "book" : "books")")
+                        .accessibilityIdentifier("vocabularyLibraryFrequency")
                 }
                 .listRowBackground(Paper.surface)
             }

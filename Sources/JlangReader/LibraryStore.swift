@@ -34,6 +34,7 @@ public actor LibraryStore {
         var entries: [LibraryBook] = []
         var openBookID: String?
         var encounteredForms: Set<String>?
+        var wordEncounters: [String: Int]?
         var readingActivity: [Int: ReadingActivity]?
         var lingQStreak: LingQStreak?
     }
@@ -41,6 +42,11 @@ public actor LibraryStore {
     private struct ReadingActivity: Codable {
         var words = 0
         var sentences = 0
+    }
+
+    private struct BookFrequency {
+        var occurrences = 0
+        var books = 0
     }
 
     private let directory: URL
@@ -178,18 +184,16 @@ public actor LibraryStore {
     }
 
     private func recordReading(_ passage: ArraySlice<String>, on date: Date, in catalog: inout Catalog) {
-        var encountered = catalog.encounteredForms ?? []
+        var encounters = catalog.wordEncounters ?? [:]
         var words = 0
         for text in passage {
-            let ranges = WordForms.ranges(in: text)
-            words += ranges.count
-            encountered.formUnion(ranges.map { WordForms.key(for: String(text[$0])) })
+            words += WordForms.count(in: text, into: &encounters)
         }
         let day = calendar.studyDay(for: date)
         var activity = catalog.readingActivity ?? [:]
         activity[day, default: ReadingActivity()].words += words
         activity[day, default: ReadingActivity()].sentences += passage.count
-        catalog.encounteredForms = encountered
+        catalog.wordEncounters = encounters
         catalog.readingActivity = activity
     }
 
@@ -243,10 +247,11 @@ public actor LibraryStore {
 
     public func wordCards(forSpellings spellings: Set<String>) throws -> [String: WordCard] {
         let cards = try loadWordCards()
-        let encountered = try loadCatalog().encounteredForms
+        let catalog = try loadCatalog()
         return Dictionary(uniqueKeysWithValues: spellings.map { spelling in
             var card = cards[spelling]?.card ?? WordCard()
-            if card.status == .unencountered, encountered?.contains(spelling) == true {
+            if card.status == .unencountered,
+               catalog.wordEncounters?[spelling] != nil || catalog.encounteredForms?.contains(spelling) == true {
                 card.status = .encountered
             }
             return (spelling, card)
@@ -259,6 +264,34 @@ public actor LibraryStore {
             guard !spelling.contains(" ") else { return nil }
             return SavedVocabularyEntry(id: spelling, card: record.card, source: record.source)
         }.sorted { $0.id.compare($1.id, locale: polish) == .orderedAscending }
+    }
+
+    public func vocabularyFrequencies(for spellings: Set<String>) async throws -> [String: VocabularyFrequency] {
+        guard !spellings.isEmpty else { return [:] }
+        let folders = try loadCatalog().entries.map { bookDirectory($0.id) }
+        let worker = Task.detached(priority: .utility) {
+            var totals: [String: BookFrequency] = [:]
+            for folder in folders {
+                try Task.checkCancellation()
+                for (spelling, count) in try Self.wordFrequencies(in: folder) where spellings.contains(spelling) {
+                    totals[spelling, default: BookFrequency()].occurrences += count
+                    totals[spelling, default: BookFrequency()].books += 1
+                }
+            }
+            return totals
+        }
+        let totals = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        try Task.checkCancellation()
+        let seen = try loadCatalog().wordEncounters ?? [:]
+        return Dictionary(uniqueKeysWithValues: spellings.map { spelling in
+            (spelling, VocabularyFrequency(seen: seen[spelling, default: 0],
+                                          libraryOccurrences: totals[spelling]?.occurrences ?? 0,
+                                          books: totals[spelling]?.books ?? 0))
+        })
     }
 
     @discardableResult
@@ -434,6 +467,28 @@ public actor LibraryStore {
         }
         entry.position = position
         return book
+    }
+
+    private static func wordFrequencies(in folder: URL) throws -> [String: Int] {
+        let cache = folder.appendingPathComponent("word-frequencies-v1.json")
+        if let data = try? Data(contentsOf: cache),
+           let counts = try? JSONDecoder().decode([String: Int].self, from: data) {
+            return counts
+        }
+        let data = try Data(contentsOf: folder.appendingPathComponent("text.json"))
+        let book = try JSONDecoder().decode(Book.self, from: data)
+        var counts: [String: Int] = [:]
+        for chapter in book.chapters {
+            try Task.checkCancellation()
+            for sentence in chapter.sentences {
+                WordForms.count(in: sentence, into: &counts)
+            }
+        }
+        // The index is derived from the EPUB text and can always be regenerated.
+        if let encoded = try? JSONEncoder().encode(counts) {
+            try? encoded.write(to: cache, options: .atomic)
+        }
+        return counts
     }
 
     private var wordCardsURL: URL { directory.appendingPathComponent("word-cards.json") }
