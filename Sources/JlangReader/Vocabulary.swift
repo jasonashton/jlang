@@ -43,6 +43,7 @@ public struct ReadingVocabulary: Equatable, Sendable {
         let saved = card.meaning.split(whereSeparator: \.isNewline).first?
             .split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         if !saved.isEmpty { return saved }
+        guard meanings.allSatisfy(\.allowsInlineGloss) else { return nil }
 
         let commonWords = meanings.filter { $0.partOfSpeech != "name" }
         let entries = form.first?.isLowercase == true && !commonWords.isEmpty ? commonWords : meanings

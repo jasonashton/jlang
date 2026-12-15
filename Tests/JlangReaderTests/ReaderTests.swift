@@ -154,6 +154,23 @@ final class ReaderTests: XCTestCase {
         XCTAssertTrue(PolishDictionary.meanings(for: "przełożył").contains { $0.gloss.contains("to translate") })
     }
 
+    func testSGJPFallbackFindsInflectionsAndKeepsIncompleteAnalysesOutOfInlineGlosses() {
+        let lookup = PolishDictionary.meanings(forSpellings: ["trollów", "większe", "sol"])
+        let trolls = ReadingVocabulary(card: WordCard(), meanings: lookup["trollów"] ?? [])
+        XCTAssertEqual(trolls.meanings.map(\.headword), ["troll"])
+        XCTAssertEqual(trolls.wordGloss(for: "trollów"), "troll")
+
+        let bigger = ReadingVocabulary(card: WordCard(), meanings: lookup["większe"] ?? [])
+        XCTAssertEqual(Set(bigger.meanings.map(\.headword)), ["duży", "wielki"])
+        XCTAssertNil(bigger.wordGloss(for: "większe"))
+
+        var sol = ReadingVocabulary(card: WordCard(), meanings: lookup["sol"] ?? [])
+        XCTAssertEqual(sol.meanings.map(\.headword), ["solo"])
+        XCTAssertNil(sol.wordGloss(for: "sol"))
+        sol.card.meaning = "Martian day"
+        XCTAssertEqual(sol.wordGloss(for: "sol"), "Martian day")
+    }
+
     func testHoldGlossUsesSavedMeaningAndSkipsAmbiguousOrKnownWords() {
         let lookup = PolishDictionary.meanings(forSpellings: ["psa", "piec", "no-match-xyz"])
         let dog = lookup["psa"] ?? []
