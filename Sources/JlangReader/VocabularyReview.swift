@@ -10,6 +10,7 @@ public enum VocabularyReviewGrade: String, Codable, Sendable {
 public struct VocabularyReviewCard: Equatable, Sendable {
     public let spelling: String
     public let meaning: String
+    public let headword: String?
     public let due: Date?
     let lastEventID: UUID?
 }
@@ -24,11 +25,13 @@ struct VocabularyReviewHistory: Codable {
 
     struct Entry: Codable {
         let meaning: String
+        let headword: String?
         var state: Card
         var events: [Event] = []
 
         func card(for spelling: String) -> VocabularyReviewCard {
-            VocabularyReviewCard(spelling: spelling, meaning: meaning, due: state.due, lastEventID: events.last?.id)
+            VocabularyReviewCard(spelling: spelling, meaning: meaning, headword: headword,
+                                 due: state.due, lastEventID: events.last?.id)
         }
     }
 

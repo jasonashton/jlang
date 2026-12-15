@@ -477,7 +477,7 @@ struct WordCardView: View {
                     } label: {
                         Image(systemName: "square.and.pencil")
                     }
-                    .accessibilityLabel("Edit meaning")
+                    .accessibilityLabel("Edit optional custom meaning")
                 }
             }
 
@@ -537,7 +537,7 @@ struct WordCardView: View {
         .foregroundStyle(Paper.ink)
         .tint(Paper.accent)
         .accessibilityIdentifier("wordCard")
-        .alert("Edit meaning", isPresented: $editingMeaning) {
+        .alert("Custom meaning (optional)", isPresented: $editingMeaning) {
             TextField("Meaning", text: $draft)
             Button("Cancel", role: .cancel) {}
             Button("Save") {

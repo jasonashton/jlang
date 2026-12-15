@@ -272,10 +272,12 @@ private struct VocabularyDetailView: View {
                 }
                 .accessibilityIdentifier("vocabularyWordStatus")
 
-                TextField("Saved meaning", text: $draft.meaning, axis: .vertical)
-                    .lineLimit(2...6)
-                    .focused($isMeaningFocused)
-                    .accessibilityIdentifier("vocabularyWordMeaning")
+                DisclosureGroup("Custom meaning (optional)") {
+                    TextField("Custom meaning", text: $draft.meaning, axis: .vertical)
+                        .lineLimit(2...6)
+                        .focused($isMeaningFocused)
+                        .accessibilityIdentifier("vocabularyWordMeaning")
+                }
             }
             .listRowBackground(Paper.surface)
             .disabled(isSaving)
@@ -388,8 +390,8 @@ private struct VocabularyDetailView: View {
             if !Task.isCancelled { dictionary = result }
         }
         .task(id: savedCard) {
-            let card = try? await model.reviewCard(for: entry.id)
-            if !Task.isCancelled { canReview = card != nil }
+            let choices = try? await model.reviewCards(for: entry.id)
+            if !Task.isCancelled { canReview = choices?.isEmpty == false }
         }
         .alert("Couldn’t save word", isPresented: Binding(
             get: { saveError != nil }, set: { if !$0 { saveError = nil } }
@@ -423,6 +425,7 @@ private struct WordReviewView: View {
     let markKnown: () async throws -> Void
 
     @State private var card: VocabularyReviewCard?
+    @State private var choices: [VocabularyReviewCard] = []
     @State private var isLoading = true
     @State private var isSaving = false
     @State private var isRevealed = false
@@ -436,6 +439,9 @@ private struct WordReviewView: View {
                     Text(card.spelling)
                         .font(.system(.largeTitle, design: .serif))
                         .accessibilityAddTraits(.isHeader)
+                    if let headword = card.headword, headword != card.spelling {
+                        Text(headword).foregroundStyle(Paper.secondary)
+                    }
                     if let due = card.due {
                         LabeledContent("Next review") { Text(due, format: .dateTime.month().day().hour().minute().second()) }
                     }
@@ -472,6 +478,23 @@ private struct WordReviewView: View {
                     }
                     .listRowBackground(Paper.surface)
                 }
+            } else if !choices.isEmpty {
+                Section("Choose a meaning for \(spelling)") {
+                    ForEach(choices.indices, id: \.self) { index in
+                        let choice = choices[index]
+                        Button {
+                            card = choice
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(choice.meaning)
+                                if let headword = choice.headword {
+                                    Text(headword).font(.caption).foregroundStyle(Paper.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                .listRowBackground(Paper.surface)
             } else if isLoading {
                 ProgressView()
             } else if errorMessage == nil {
@@ -485,7 +508,10 @@ private struct WordReviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             defer { isLoading = false }
-            do { card = try await model.reviewCard(for: spelling) }
+            do {
+                choices = try await model.reviewCards(for: spelling)
+                if choices.count == 1 { card = choices.first }
+            }
             catch { errorMessage = error.localizedDescription }
         }
         .alert("Review", isPresented: Binding(

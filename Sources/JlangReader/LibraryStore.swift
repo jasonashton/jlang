@@ -259,17 +259,33 @@ public actor LibraryStore {
         })
     }
 
-    public func reviewCard(for word: String) throws -> VocabularyReviewCard? {
+    public func reviewCards(for word: String) throws -> [VocabularyReviewCard] {
         let spelling = WordForms.key(for: word)
-        return try reviewCard(forSpelling: spelling, history: loadReviewHistory())
+        return try reviewCards(forSpelling: spelling, history: loadReviewHistory())
     }
 
-    private func reviewCard(forSpelling spelling: String, history: VocabularyReviewHistory) throws -> VocabularyReviewCard? {
-        guard let vocabulary = try loadWordCards()[spelling]?.card, vocabulary.status != .ignored else { return nil }
-        if let entry = history.entries[spelling] { return entry.card(for: spelling) }
-        let meaning = vocabulary.meaning.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard vocabulary.status == .learning, !meaning.isEmpty else { return nil }
-        return VocabularyReviewCard(spelling: spelling, meaning: meaning, due: nil, lastEventID: nil)
+    private func reviewCards(forSpelling spelling: String, history: VocabularyReviewHistory) throws -> [VocabularyReviewCard] {
+        guard let vocabulary = try loadWordCards()[spelling]?.card, vocabulary.status != .ignored else { return [] }
+        if let entry = history.entries[spelling] { return [entry.card(for: spelling)] }
+        guard vocabulary.status == .learning else { return [] }
+        let customMeaning = vocabulary.meaning.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !customMeaning.isEmpty {
+            return [.init(spelling: spelling, meaning: customMeaning, headword: nil, due: nil, lastEventID: nil)]
+        }
+
+        var choices: [VocabularyReviewCard] = []
+        for entry in PolishDictionary.meanings(for: spelling) where entry.allowsInlineGloss {
+            for gloss in entry.gloss.split(whereSeparator: \.isNewline) {
+                let meaning = gloss.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !meaning.isEmpty, !meaning.hasPrefix("synonym of "), !meaning.hasPrefix("alternative form of ") else {
+                    continue
+                }
+                let choice = VocabularyReviewCard(spelling: spelling, meaning: meaning, headword: entry.headword,
+                                                  due: nil, lastEventID: nil)
+                if !choices.contains(choice) { choices.append(choice) }
+            }
+        }
+        return choices
     }
 
     public func gradeReview(
@@ -280,12 +296,13 @@ public actor LibraryStore {
         if let entry = history.entries[spelling], entry.events.contains(where: { $0.id == id }) {
             return entry.card(for: spelling)
         }
-        guard try reviewCard(forSpelling: spelling, history: history) == card else {
+        guard try reviewCards(forSpelling: spelling, history: history).contains(card) else {
             throw VocabularyReviewError.cardChanged
         }
         if let due = card.due, due > date { throw VocabularyReviewError.notDue }
 
-        var entry = history.entries[spelling] ?? .init(meaning: card.meaning, state: FSRSDefaults().createEmptyCard(now: date))
+        var entry = history.entries[spelling] ?? .init(meaning: card.meaning, headword: card.headword,
+                                                       state: FSRSDefaults().createEmptyCard(now: date))
         let result = try FSRS(parameters: history.parameters).next(card: entry.state, now: date, grade: grade.rating)
         entry.state = result.card
         entry.events.append(.init(id: id, date: date, grade: grade, due: result.card.due))

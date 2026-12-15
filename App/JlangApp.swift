@@ -125,8 +125,8 @@ final class ReaderModel {
         try await store.savedVocabulary()
     }
 
-    func reviewCard(for spelling: String) async throws -> VocabularyReviewCard? {
-        try await store.reviewCard(for: spelling)
+    func reviewCards(for spelling: String) async throws -> [VocabularyReviewCard] {
+        try await store.reviewCards(for: spelling)
     }
 
     func gradeReview(_ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade, id: UUID) async throws -> VocabularyReviewCard {
