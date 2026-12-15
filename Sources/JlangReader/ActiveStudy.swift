@@ -21,6 +21,32 @@ public struct DailyStudyProgress: Equatable, Sendable {
     }
 }
 
+public struct StudyDayEnd: Equatable, Sendable {
+    public static let midnight = StudyDayEnd(minutesAfterMidnight: 0)!
+    public let minutesAfterMidnight: Int
+
+    public init?(minutesAfterMidnight: Int) {
+        guard (0..<1_440).contains(minutesAfterMidnight) else { return nil }
+        self.minutesAfterMidnight = minutesAfterMidnight
+    }
+
+    public func studyDate(containing date: Date, calendar: Calendar) -> Date {
+        let day = calendar.startOfDay(for: date)
+        return date < boundary(on: day, calendar: calendar) ? calendar.startOfDay(for: day - 1) : day
+    }
+
+    public func nextBoundary(after date: Date, calendar: Calendar) -> Date? {
+        let studyDate = studyDate(containing: date, calendar: calendar)
+        return calendar.dateInterval(of: .day, for: studyDate).map { boundary(on: $0.end, calendar: calendar) }
+    }
+
+    private func boundary(on day: Date, calendar: Calendar) -> Date {
+        guard self != .midnight else { return day }
+        return calendar.date(bySettingHour: minutesAfterMidnight / 60, minute: minutesAfterMidnight % 60,
+                             second: 0, of: day, matchingPolicy: .nextTime, repeatedTimePolicy: .first) ?? day
+    }
+}
+
 public struct StudyClock {
     private struct Sample {
         let date: Date
@@ -58,6 +84,11 @@ struct ActiveStudyHistory: Codable {
     let firstDayWasAlreadyEarned: Bool
     var goal: StudyGoal = .five
     var days: [Int: Day] = [:]
+    var dayEndMinutes: Int?
+
+    var dayEnd: StudyDayEnd {
+        dayEndMinutes.flatMap(StudyDayEnd.init(minutesAfterMidnight:)) ?? .midnight
+    }
 
     func preservesCredit(for day: Int) -> Bool {
         day < firstDay || (day == firstDay && firstDayWasAlreadyEarned)

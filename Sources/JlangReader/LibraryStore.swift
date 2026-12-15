@@ -173,7 +173,7 @@ public actor LibraryStore {
             } else {
                 guard position == opened.book.position(after: last) else { throw CocoaError(.fileReadCorruptFile) }
             }
-            recordReading(chapter.sentences[sentences], on: date, in: &next)
+            recordReading(chapter.sentences[sentences], studyDay: try studyDay(for: date), in: &next)
         }
         opened.entry.position = position
         opened.entry.sentenceNumber = ordinal
@@ -183,13 +183,12 @@ public actor LibraryStore {
         return opened
     }
 
-    private func recordReading(_ passage: ArraySlice<String>, on date: Date, in catalog: inout Catalog) {
+    private func recordReading(_ passage: ArraySlice<String>, studyDay day: Int, in catalog: inout Catalog) {
         var encounters = catalog.wordEncounters ?? [:]
         var words = 0
         for text in passage {
             words += WordForms.count(in: text, into: &encounters)
         }
-        let day = calendar.studyDay(for: date)
         var activity = catalog.readingActivity ?? [:]
         activity[day, default: ReadingActivity()].words += words
         activity[day, default: ReadingActivity()].sentences += passage.count
@@ -314,7 +313,7 @@ public actor LibraryStore {
         if previous.wasLearning == true || previous.status == .learning || card.status == .learning {
             saved.wasLearning = true
         }
-        record.update(saved, on: calendar.studyDay(for: date))
+        record.update(saved, on: try studyDay(for: date))
         if saved.status == .learning, record.source == nil { record.source = source }
         next[spelling] = record
         try saveCards(next)
@@ -383,14 +382,31 @@ public actor LibraryStore {
 
     public func setStudyGoal(_ goal: StudyGoal, on date: Date = .now) throws {
         guard var history = try loadActiveStudy() else { return }
-        history.setGoal(goal, today: calendar.studyDay(for: date))
+        let studyDate = history.dayEnd.studyDate(containing: date, calendar: calendar)
+        history.setGoal(goal, today: calendar.studyDay(for: studyDate))
         try saveActiveStudy(history)
+    }
+
+    public func studyDayEnd() throws -> StudyDayEnd {
+        try loadActiveStudy()?.dayEnd ?? .midnight
+    }
+
+    public func setStudyDayEnd(_ dayEnd: StudyDayEnd, on date: Date = .now) throws {
+        _ = try enableActiveStudy(on: date)
+        guard var history = try loadActiveStudy() else { return }
+        history.dayEndMinutes = dayEnd.minutesAfterMidnight
+        try saveActiveStudy(history)
+    }
+
+    private func studyDay(for date: Date) throws -> Int {
+        try calendar.studyDay(for: studyDayEnd().studyDate(containing: date, calendar: calendar))
     }
 
     public func todayStudyProgress(on date: Date = .now) throws -> DailyStudyProgress {
         let history = try loadActiveStudy()
+        let studyDate = (history?.dayEnd ?? .midnight).studyDate(containing: date, calendar: calendar)
         return DailyStudyProgress(goal: history?.goal ?? .five,
-                                  activeSeconds: history?.days[calendar.studyDay(for: date)]?.seconds ?? 0)
+                                  activeSeconds: history?.days[calendar.studyDay(for: studyDate)]?.seconds ?? 0)
     }
 
     @discardableResult
@@ -398,9 +414,11 @@ public actor LibraryStore {
         guard interval.duration > 0, interval.duration <= 300,
               var history = try loadActiveStudy() else { return try todayStudyProgress(on: today) }
         var start = interval.start
-        while start < interval.end, let day = calendar.dateInterval(of: .day, for: start) {
-            let end = min(day.end, interval.end)
-            history.add(seconds: end.timeIntervalSince(start), on: calendar.studyDay(for: start))
+        while start < interval.end, let boundary = history.dayEnd.nextBoundary(after: start, calendar: calendar),
+              boundary > start {
+            let end = min(boundary, interval.end)
+            let studyDate = history.dayEnd.studyDate(containing: start, calendar: calendar)
+            history.add(seconds: end.timeIntervalSince(start), on: calendar.studyDay(for: studyDate))
             start = end
         }
         try saveActiveStudy(history)
@@ -426,8 +444,9 @@ public actor LibraryStore {
             if let learned = record.milestones.learned, learned > 0 { daily[learned, default: StudyTotals()].wordsLearned += 1 }
             if let known = record.milestones.known, known > 0 { daily[known, default: StudyTotals()].newKnownWords += 1 }
         }
+        let studyDate = (activeStudy?.dayEnd ?? .midnight).studyDate(containing: today, calendar: calendar)
         return StudyStatistics(daily: daily, knownWords: known, learningWords: learning,
-                               period: period, containing: date, today: today, calendar: calendar,
+                               period: period, containing: date, today: studyDate, calendar: calendar,
                                lingQStreak: catalog.lingQStreak, activeStudy: activeStudy)
     }
 

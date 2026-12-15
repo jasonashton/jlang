@@ -27,6 +27,8 @@ final class ReaderModel {
     private(set) var vocabularyRevision = 0
     private(set) var studyProgress = DailyStudyProgress()
     private(set) var currentStreak: Int?
+    private(set) var studyDayEnd = StudyDayEnd.midnight
+    private(set) var latestStudyDate = Calendar.autoupdatingCurrent.startOfDay(for: .now)
     var studyGoal: StudyGoal { studyProgress.goal }
     @ObservationIgnored private var studyClock = StudyClock()
 
@@ -40,6 +42,7 @@ final class ReaderModel {
             books = try await store.books()
             session = try await store.resume()
             _ = try await store.enableActiveStudy()
+            studyDayEnd = try await store.studyDayEnd()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -143,15 +146,26 @@ final class ReaderModel {
         }
     }
 
+    func setStudyDayEnd(_ dayEnd: StudyDayEnd) async {
+        do {
+            try await store.setStudyDayEnd(dayEnd)
+            studyDayEnd = dayEnd
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func refreshStudyDisplay(isLibrary: Bool) async {
+        let now = Date.now
+        latestStudyDate = studyDayEnd.studyDate(containing: now, calendar: .autoupdatingCurrent)
         do {
             if isLibrary {
-                let stats = try await store.statistics(for: .day, containing: .now)
+                let stats = try await store.statistics(for: .day, containing: latestStudyDate, today: now)
                 guard !Task.isCancelled else { return }
                 currentStreak = stats.currentStreak
                 studyProgress = stats.dailyProgress
             } else {
-                let progress = try await store.todayStudyProgress()
+                let progress = try await store.todayStudyProgress(on: now)
                 if !Task.isCancelled { studyProgress = progress }
             }
         } catch {
@@ -218,6 +232,7 @@ private struct ReaderRoot: View {
     @State private var showsSettings = false
     @State private var showsContents = false
     @State private var infoBook: LibraryBook?
+    @State private var significantTimeChanges = 0
 
     private struct StudyContext: Equatable {
         let bookID: String
@@ -233,6 +248,12 @@ private struct ReaderRoot: View {
     private var studyDisplayIsLibrary: Bool? {
         guard model.isReady, scenePhase == .active else { return nil }
         return model.session == nil
+    }
+
+    private struct StudyDisplay: Equatable {
+        let isLibrary: Bool?
+        let dayEnd: StudyDayEnd
+        let significantTimeChanges: Int
     }
 
     var body: some View {
@@ -286,7 +307,7 @@ private struct ReaderRoot: View {
             BookInfoView(book: book, model: model)
         }
         .sheet(isPresented: $showsStats) {
-            StatsView(load: model.statistics(for:containing:))
+            StatsView(model: model)
         }
         .sheet(isPresented: $showsVocabulary, onDismiss: {
             Task { await model.refreshStudyDisplay(isLibrary: true) }
@@ -306,13 +327,20 @@ private struct ReaderRoot: View {
             Text(model.errorMessage ?? "")
         }
         .task { await model.start() }
-        .task(id: studyDisplayIsLibrary) {
-            if let studyDisplayIsLibrary { await model.refreshStudyDisplay(isLibrary: studyDisplayIsLibrary) }
+        .task(id: StudyDisplay(isLibrary: studyDisplayIsLibrary, dayEnd: model.studyDayEnd,
+                               significantTimeChanges: significantTimeChanges)) {
+            guard let studyDisplayIsLibrary else { return }
+            while !Task.isCancelled {
+                let now = Date.now
+                let boundary = model.studyDayEnd.nextBoundary(after: now, calendar: .autoupdatingCurrent)
+                await model.refreshStudyDisplay(isLibrary: studyDisplayIsLibrary)
+                guard let boundary, boundary > now else { break }
+                do { try await Task.sleep(for: .seconds(max(0, boundary.timeIntervalSinceNow))) }
+                catch { break }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-            if let studyDisplayIsLibrary {
-                Task { await model.refreshStudyDisplay(isLibrary: studyDisplayIsLibrary) }
-            }
+            significantTimeChanges += 1
         }
         .onChange(of: studyContext, initial: true) { _, context in
             model.beginStudy(idleLimit: context.map { $0.mode == .page ? 300 : 60 })

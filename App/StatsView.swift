@@ -3,16 +3,17 @@ import JlangReader
 import SwiftUI
 
 struct StatsView: View {
-    let load: (StudyPeriod, Date) async throws -> StudyStatistics
+    let model: ReaderModel
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.calendar) private var calendar
     @State private var period = StudyPeriod.week
-    @State private var date = Date.now
+    @State private var selectedDate: Date?
     @State private var metric = Metric.wordsRead
     @State private var result: StudyStatistics?
     @State private var error: String?
     @State private var attempts = 0
+    private var date: Date { selectedDate ?? model.latestStudyDate }
 
     var body: some View {
         NavigationStack {
@@ -62,7 +63,7 @@ struct StatsView: View {
             result = nil
             error = nil
             do {
-                let stats = try await load(period, date)
+                let stats = try await model.statistics(for: period, containing: date)
                 if !Task.isCancelled { result = stats }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
@@ -80,7 +81,7 @@ struct StatsView: View {
                 .accessibilityIdentifier("activityDate")
             Spacer(minLength: 4)
             dateButton("Next period", icon: "chevron.right", amount: 1, component: component)
-                .disabled(calendar.isDate(date, equalTo: .now, toGranularity: component))
+                .disabled(calendar.isDate(date, equalTo: model.latestStudyDate, toGranularity: component))
         }
     }
 
@@ -89,7 +90,8 @@ struct StatsView: View {
     ) -> some View {
         Button {
             if let next = calendar.date(byAdding: component, value: amount, to: date) {
-                date = min(next, .now)
+                selectedDate = calendar.compare(next, to: model.latestStudyDate, toGranularity: component) == .orderedAscending
+                    ? next : nil
             }
         } label: {
             Image(systemName: icon)

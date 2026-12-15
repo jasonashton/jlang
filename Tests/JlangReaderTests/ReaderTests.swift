@@ -730,4 +730,65 @@ extension ReaderTests {
         XCTAssertEqual(liveProgress, today.dailyProgress)
         XCTAssertEqual(liveProgress, DailyStudyProgress(goal: .two, activeSeconds: 120))
     }
+
+    func testStudyDayEndPersistsAndSplitsTimeAtTheConfiguredCutoff() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calendar = studyCalendar
+        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 9)))
+        let cutoff = midnight + 3 * 3_600
+        let afterMidnight = midnight + 30 * 60
+        let dayEnd = try XCTUnwrap(StudyDayEnd(minutesAfterMidnight: 3 * 60))
+        let store = LibraryStore(directory: directory, calendar: calendar)
+        let defaultDayEnd = try await store.studyDayEnd()
+        XCTAssertEqual(defaultDayEnd, .midnight)
+        _ = try await store.enableActiveStudy(on: midnight - 120)
+        try await store.setStudyGoal(.two, on: midnight - 120)
+        _ = try await store.saveWordCard(WordCard(status: .learning), for: "przedtem", on: midnight + 60)
+        try await store.setStudyDayEnd(dayEnd, on: midnight + 60)
+
+        let reopened = LibraryStore(directory: directory, calendar: calendar)
+        let savedDayEnd = try await reopened.studyDayEnd()
+        XCTAssertEqual(savedDayEnd, dayEnd)
+        _ = try await reopened.saveWordCard(WordCard(status: .learning), for: "nocą", on: afterMidnight)
+        let overnight = try await reopened.recordActiveStudy(
+            DateInterval(start: midnight - 60, duration: 120), today: afterMidnight
+        )
+        XCTAssertEqual(overnight.activeSeconds, 120)
+        let live = try await reopened.statistics(for: .day, containing: midnight - 60, today: afterMidnight)
+        XCTAssertEqual(live.currentStreak, 1)
+        XCTAssertTrue(live.todayKeepsStreak)
+
+        let next = try await reopened.recordActiveStudy(
+            DateInterval(start: cutoff - 60, duration: 90), today: cutoff + 30
+        )
+        XCTAssertEqual(next.activeSeconds, 30)
+        let previousDay = try await reopened.statistics(for: .day, containing: midnight - 60, today: cutoff)
+        let newDay = try await reopened.statistics(for: .day, containing: midnight, today: cutoff)
+        XCTAssertEqual(previousDay.totals.activeSeconds, 180)
+        XCTAssertEqual(previousDay.totals.wordsAdded, 1)
+        XCTAssertEqual(newDay.totals.wordsAdded, 1)
+        XCTAssertEqual(newDay.currentStreak, 1)
+        XCTAssertFalse(newDay.todayKeepsStreak)
+    }
+
+    func testStudyDayEndUsesLocalClockAcrossDaylightSavingChanges() throws {
+        let calendar = studyCalendar
+        func date(_ iso: String) throws -> Date { try XCTUnwrap(ISO8601DateFormatter().date(from: iso)) }
+
+        let spring = try XCTUnwrap(StudyDayEnd(minutesAfterMidnight: 2 * 60 + 30))
+        let beforeSpring = try date("2026-03-08T06:59:00Z")
+        let springBoundary = try date("2026-03-08T07:00:00Z")
+        XCTAssertEqual(spring.nextBoundary(after: beforeSpring, calendar: calendar), springBoundary)
+        XCTAssertNotEqual(spring.studyDate(containing: beforeSpring, calendar: calendar),
+                          spring.studyDate(containing: springBoundary, calendar: calendar))
+
+        let fall = try XCTUnwrap(StudyDayEnd(minutesAfterMidnight: 60 + 30))
+        let beforeFall = try date("2026-11-01T05:29:00Z")
+        let firstFallBoundary = try date("2026-11-01T05:30:00Z")
+        let repeatedHour = try date("2026-11-01T06:15:00Z")
+        XCTAssertEqual(fall.nextBoundary(after: beforeFall, calendar: calendar), firstFallBoundary)
+        XCTAssertEqual(fall.studyDate(containing: firstFallBoundary, calendar: calendar),
+                       fall.studyDate(containing: repeatedHour, calendar: calendar))
+    }
 }

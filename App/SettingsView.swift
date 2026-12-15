@@ -126,6 +126,21 @@ struct SettingsView: View {
     @State private var previewMode = ReaderMode.sentence
     private var preferences = ReaderPreferences()
 
+    private var studyDayEndTime: Binding<Date> {
+        // The picker represents a wall-clock time without a date or UTC offset.
+        Binding(
+            get: { Date(timeIntervalSinceReferenceDate: TimeInterval(model.studyDayEnd.minutesAfterMidnight * 60)) },
+            set: { time in
+                var clock = Calendar(identifier: .gregorian)
+                clock.timeZone = .gmt
+                let parts = clock.dateComponents([.hour, .minute], from: time)
+                guard let hour = parts.hour, let minute = parts.minute,
+                      let dayEnd = StudyDayEnd(minutesAfterMidnight: hour * 60 + minute) else { return }
+                Task { await model.setStudyDayEnd(dayEnd) }
+            }
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -149,10 +164,14 @@ struct SettingsView: View {
                         }
                     }
                     .accessibilityIdentifier("dailyStudyGoal")
+
+                    DatePicker("Study day ends", selection: studyDayEndTime, displayedComponents: .hourAndMinute)
+                        .environment(\.timeZone, .gmt)
+                        .accessibilityIdentifier("studyDayEnd")
                 } header: {
                     Text("Streak")
                 } footer: {
-                    Text("Confirmed reading time counts toward your daily goal. Days you’ve already earned keep their streak credit.")
+                    Text("Confirmed reading time counts toward your daily goal. Set a time after midnight to count late-night reading toward the previous day. Saved activity keeps its original dates.")
                 }
                 .listRowBackground(Paper.surface)
 
