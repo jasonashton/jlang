@@ -306,6 +306,67 @@ public actor LibraryStore {
         }
     }
 
+    public func reviewProgress(on date: Date = .now) throws -> VocabularyReviewProgress {
+        let cutoff = try studyDayEnd()
+        let day = cutoff.studyDate(containing: date, calendar: calendar)
+        var reviewed = 0
+        var recalled = 0
+        for entry in try loadReviewHistory().entries.values {
+            for event in entry.events.reversed() {
+                guard cutoff.studyDate(containing: event.date, calendar: calendar) >= day else { break }
+                guard event.date <= date else { continue }
+                reviewed += 1
+                if event.grade == .recalled { recalled += 1 }
+            }
+        }
+        return VocabularyReviewProgress(reviewed: reviewed, recalled: recalled)
+    }
+
+    public func reviewDetails(for card: VocabularyReviewCard) async throws -> VocabularyReviewDetails {
+        let saved = try loadWordCards()[card.spelling]?.source
+        let books = try self.books().map { ($0.title, bookDirectory($0.id).appendingPathComponent("text.json")) }
+        let worker = Task.detached(priority: .userInitiated) {
+            let meanings = PolishDictionary.meanings(for: card.spelling).filter { meaning in
+                card.headword == nil || meaning.headword == card.headword
+            }
+            let exact = meanings.filter { $0.gloss.split(whereSeparator: \.isNewline).contains { $0 == card.meaning } }
+            let entry = exact.count == 1 ? exact.first : meanings.count == 1 ? meanings.first : nil
+            let form = entry.map { PolishDictionary.inflections(for: card.spelling, entry: $0) } ?? []
+            var example = saved
+            if example == nil {
+                for (title, file) in books {
+                    try Task.checkCancellation()
+                    guard let data = try? Data(contentsOf: file),
+                          let book = try? JSONDecoder().decode(Book.self, from: data) else { continue }
+                    if let sentence = try Self.reviewSentence(in: book, spelling: card.spelling) {
+                        example = VocabularySource(bookTitle: title, sentence: sentence)
+                        break
+                    }
+                }
+            }
+            return VocabularyReviewDetails(headword: card.headword ?? entry?.headword,
+                                           partOfSpeech: entry?.partOfSpeechLabel,
+                                           inflections: form, example: example)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    private static func reviewSentence(in book: Book, spelling: String) throws -> String? {
+        for chapter in book.chapters {
+            try Task.checkCancellation()
+            for sentence in chapter.sentences where sentence.range(of: spelling, options: .caseInsensitive) != nil {
+                if WordForms.ranges(in: sentence).contains(where: { WordForms.key(for: String(sentence[$0])) == spelling }) {
+                    return sentence
+                }
+            }
+        }
+        return nil
+    }
+
     public func rankedNewReviewWords() async throws -> [String] {
         let history = try loadReviewHistory()
         let spellings = try loadWordCards().compactMap { spelling, record in

@@ -21,6 +21,22 @@ public struct VocabularyReviewItem: Identifiable, Sendable {
     public var id: String { card.spelling }
 }
 
+public struct VocabularyReviewProgress: Equatable, Sendable {
+    public let reviewed: Int
+    public let recalled: Int
+
+    public var recallRate: Double? {
+        reviewed == 0 ? nil : Double(recalled) / Double(reviewed)
+    }
+}
+
+public struct VocabularyReviewDetails: Sendable {
+    public let headword: String?
+    public let partOfSpeech: String?
+    public let inflections: [String]
+    public let example: VocabularySource?
+}
+
 struct VocabularyReviewHistory: Codable {
     struct Event: Codable {
         let id: UUID

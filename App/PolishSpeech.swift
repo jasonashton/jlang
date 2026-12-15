@@ -28,6 +28,8 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
     enum Target: Equatable {
         case sentence
         case word(UUID)
+        case reviewWord
+        case reviewSentence
         case preview
     }
 

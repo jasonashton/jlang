@@ -82,5 +82,24 @@ final class VocabularyReviewTests: XCTestCase {
         _ = try await store.gradeReview(try XCTUnwrap(due?.card), .recalled, id: UUID(), on: cutoff, newLimit: 1)
         let next = try await store.nextReview(rankedWords: ranked, newLimit: 1, on: cutoff)
         XCTAssertEqual(next?.id, "rower")
+        let previousDay = try await store.reviewProgress(on: midnight)
+        XCTAssertEqual(previousDay, VocabularyReviewProgress(reviewed: 1, recalled: 1))
+        let today = try await store.reviewProgress(on: cutoff)
+        XCTAssertEqual(today, VocabularyReviewProgress(reviewed: 1, recalled: 1))
+    }
+
+    func testReviewShowsInflectionAndPrefersTheSavedExample() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LibraryStore(directory: folder)
+        let example = VocabularySource(bookTitle: "Przykład", sentence: "Zrobił obiad.")
+        try await store.saveWordCard(WordCard(status: .learning), for: "zrobił", source: example)
+        let choices = try await store.reviewCards(for: "zrobił")
+        let card = try XCTUnwrap(choices.first { $0.meaning == "to make" })
+        let details = try await store.reviewDetails(for: card)
+        XCTAssertEqual(details.headword, "zrobić")
+        XCTAssertEqual(details.partOfSpeech, "Verb")
+        XCTAssertTrue(details.inflections.contains { $0.contains("Past tense form") && $0.contains("perfective") })
+        XCTAssertEqual(details.example, example)
     }
 }

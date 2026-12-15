@@ -423,6 +423,7 @@ struct ReviewQueueView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("dailyNewReviewLimit") private var newLimit = 5
     @State private var enrolled: [VocabularyReviewItem] = []
+    @State private var progress: VocabularyReviewProgress?
     @State private var rankedWords: [String]?
     @State private var selection: VocabularyReviewItem?
     @State private var isStarting = false
@@ -432,6 +433,20 @@ struct ReviewQueueView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    TimelineView(.periodic(from: .now, by: 15)) { context in
+                        let due = enrolled.filter { ($0.card.due ?? .distantFuture) <= context.date }.count
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .top, spacing: 12) { reviewStats(due: due) }
+                            VStack(alignment: .leading, spacing: 16) { reviewStats(due: due) }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                } header: {
+                    Text("Today")
+                }
+                .listRowBackground(Paper.surface)
+
                 Section {
                     Button("Start review", systemImage: "play.fill") { Task { await start() } }
                         .disabled(isStarting)
@@ -474,7 +489,7 @@ struct ReviewQueueView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .task { await reload() }
+            .task(id: model.latestStudyDate) { await reload() }
             .sheet(item: $selection, onDismiss: { Task { await reload() } }) { item in
                 NavigationStack {
                     WordReviewView(spelling: item.id, model: model, status: item.status, initialCard: item.card,
@@ -491,8 +506,27 @@ struct ReviewQueueView: View {
         }
     }
 
+    @ViewBuilder
+    private func reviewStats(due: Int) -> some View {
+        reviewStat(progress == nil ? "—" : due.formatted(), title: "Due now")
+        reviewStat(progress?.reviewed.formatted() ?? "—", title: "Answers")
+        reviewStat(progress?.recallRate?.formatted(.percent.precision(.fractionLength(0))) ?? "—", title: "Recall")
+    }
+
+    private func reviewStat(_ value: String, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(value).font(.system(.title, design: .serif).monospacedDigit()).foregroundStyle(Paper.accent)
+            Text(title).font(.subheadline).foregroundStyle(Paper.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
     private func reload() async {
-        do { enrolled = try await model.enrolledReviews() }
+        do {
+            enrolled = try await model.enrolledReviews()
+            progress = try await model.reviewProgress()
+        }
         catch { errorMessage = error.localizedDescription }
     }
 
@@ -539,16 +573,29 @@ private struct WordReviewView: View {
     @State private var markedKnown = false
     @State private var isGraded = false
     @State private var errorMessage: String?
+    @State private var details: VocabularyReviewDetails?
 
     var body: some View {
         Form {
             if let card {
                 Section {
-                    Text(card.spelling)
-                        .font(.system(.largeTitle, design: .serif))
-                        .accessibilityAddTraits(.isHeader)
-                    if let headword = card.headword, headword != card.spelling {
-                        Text(headword).foregroundStyle(Paper.secondary)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(card.spelling)
+                                .font(.system(.largeTitle, design: .serif))
+                                .accessibilityAddTraits(.isHeader)
+                            if let headword = details?.headword ?? card.headword, headword != card.spelling {
+                                Text(headword).foregroundStyle(Paper.secondary)
+                            }
+                            if let part = details?.partOfSpeech {
+                                Text(part).font(.subheadline).foregroundStyle(Paper.secondary)
+                            }
+                        }
+                        Spacer()
+                        SpeechPlaybackButton(speech: model.speech, target: .reviewWord, text: card.spelling,
+                                             title: "Play word")
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("playReviewWord")
                     }
                     if let due = card.due {
                         LabeledContent("Next review") { Text(due, format: .dateTime.month().day().hour().minute().second()) }
@@ -572,6 +619,9 @@ private struct WordReviewView: View {
                                 await save {
                                     if let item = try await advance() {
                                         self.card = item.card
+                                        details = nil
+                                        model.speech.stop(.reviewWord)
+                                        model.speech.stop(.reviewSentence)
                                         markedKnown = item.status == .learned
                                         isGraded = false
                                         isRevealed = false
@@ -584,6 +634,26 @@ private struct WordReviewView: View {
                     }
                 }
                 .listRowBackground(Paper.surface)
+
+                if let example = details?.example {
+                    Section("From your library") {
+                        Text(example.sentence).font(.system(.body, design: .serif))
+                        Text(example.bookTitle).font(.caption).foregroundStyle(Paper.secondary)
+                        SpeechPlaybackButton(speech: model.speech, target: .reviewSentence, text: example.sentence,
+                                             title: "Play sentence", showsTitle: true)
+                            .accessibilityIdentifier("playReviewSentence")
+                    }
+                    .listRowBackground(Paper.surface)
+                }
+
+                if let inflections = details?.inflections, !inflections.isEmpty {
+                    Section("Word form") {
+                        ForEach(inflections, id: \.self) { form in
+                            Text(form).font(.subheadline)
+                        }
+                    }
+                    .listRowBackground(Paper.surface)
+                }
 
                 if card.due != nil {
                     Section {
@@ -647,6 +717,15 @@ private struct WordReviewView: View {
                 if choices.count == 1 { card = choices.first }
             }
             catch { errorMessage = error.localizedDescription }
+        }
+        .task(id: card?.spelling) {
+            guard let card else { return }
+            do {
+                let result = try await model.reviewDetails(for: card)
+                if !Task.isCancelled { details = result }
+            } catch {
+                if !Task.isCancelled { errorMessage = error.localizedDescription }
+            }
         }
         .alert("Review", isPresented: Binding(
             get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }

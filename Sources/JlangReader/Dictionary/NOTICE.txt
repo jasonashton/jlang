@@ -25,6 +25,10 @@ and part of speech match a Wiktionary headword. The index also records when
 SGJP analyses are missing from the supported lookups, for inline gloss selection.
 The SGJP copyright and license from the source archive follow.
 
+PolishGrammar.sqlite retains SGJP tags for forms linked to the bundled
+dictionary entries. Regenerate with Scripts/build_review_grammar.py using
+Polish.sqlite and the same SGJP archive.
+
 Copyright © 2007–2026 Marcin Woliński, Zbigniew Bronk, Włodzimierz Gruszczyński, Witold Kieraś, Zygmunt Saloni, Danuta Skowrońska, Robert Wołosz
 
 All rights reserved.

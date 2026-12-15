@@ -45,6 +45,22 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(reopened.entry.position, target)
     }
 
+    func testReviewFindsAnExactExampleInAnImportedBook() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LibraryStore(directory: directory.appendingPathComponent("library"))
+        _ = try await store.importBook(from: writeBook(to: directory))
+        try await store.saveWordCard(WordCard(meaning: "night", status: .learning), for: "noc")
+        let choices = try await store.reviewCards(for: "noc")
+        let details = try await store.reviewDetails(for: XCTUnwrap(choices.first))
+        XCTAssertEqual(details.example, VocabularySource(bookTitle: "Podróż", sentence: "Nadchodzi noc."))
+
+        try await store.saveWordCard(WordCard(meaning: "a custom gloss", status: .learning), for: "nad")
+        let partial = try await store.reviewCards(for: "nad")
+        let partialDetails = try await store.reviewDetails(for: XCTUnwrap(partial.first))
+        XCTAssertNil(partialDetails.example)
+    }
+
     func testInvalidEPUBDoesNotAddABook() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

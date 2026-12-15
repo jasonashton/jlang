@@ -139,6 +139,14 @@ final class ReaderModel {
         try await store.enrolledReviews()
     }
 
+    func reviewProgress() async throws -> VocabularyReviewProgress {
+        try await store.reviewProgress()
+    }
+
+    func reviewDetails(for card: VocabularyReviewCard) async throws -> VocabularyReviewDetails {
+        try await store.reviewDetails(for: card)
+    }
+
     func rankedNewReviewWords() async throws -> [String] {
         try await store.rankedNewReviewWords()
     }
