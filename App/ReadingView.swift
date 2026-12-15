@@ -13,6 +13,8 @@ struct ReadingView: View {
     let saveWordCard: (WordCard, String) async throws -> WordCard
     @AppStorage("readingMode") private var mode = ReaderMode.sentence
     @State private var showsContents = false
+    @State private var contentsQuery = ""
+    @State private var contentsMatches: [ReadingPosition] = []
     @State private var selectedWord: ReaderWord?
     @State private var vocabulary: [String: ReadingVocabulary] = [:]
     @State private var lookupError: String?
@@ -278,26 +280,51 @@ struct ReadingView: View {
 
     private var contents: some View {
         NavigationStack {
-            List(Array(session.book.chapters.enumerated()), id: \.offset) { index, item in
-                Button {
-                    if index != position.chapter {
-                        move(ReadingPosition(chapter: index), nil)
-                    }
-                    showsContents = false
-                } label: {
-                    HStack {
-                        Text(item.title)
-                            .foregroundStyle(Paper.ink)
-                        Spacer()
-                        if index == position.chapter {
-                            Image(systemName: "checkmark")
-                                .accessibilityLabel("Current section")
+            Group {
+                if contentsQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    List(Array(session.book.chapters.enumerated()), id: \.offset) { index, item in
+                        Button {
+                            if index != position.chapter {
+                                move(ReadingPosition(chapter: index), nil)
+                            }
+                            showsContents = false
+                        } label: {
+                            HStack {
+                                Text(item.title).foregroundStyle(Paper.ink)
+                                Spacer()
+                                if index == position.chapter {
+                                    Image(systemName: "checkmark").accessibilityLabel("Current section")
+                                }
+                            }
                         }
+                    }
+                } else {
+                    List(contentsMatches, id: \.self) { match in
+                        let chapter = session.book.chapters[match.chapter]
+                        Button {
+                            move(match, nil)
+                            showsContents = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(chapter.sentences[match.sentence]).foregroundStyle(Paper.ink)
+                                Text(chapter.title).font(.caption).foregroundStyle(Paper.secondary)
+                            }
+                        }
+                    }
+                    .overlay {
+                        if contentsMatches.isEmpty { ContentUnavailableView.search(text: contentsQuery) }
                     }
                 }
             }
             .navigationTitle("Contents")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $contentsQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find text in book")
+            .task(id: contentsQuery) {
+                let query = contentsQuery
+                let book = session.book
+                let matches = await Task.detached { book.positions(matching: query) }.value
+                if !Task.isCancelled { contentsMatches = matches }
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { showsContents = false }

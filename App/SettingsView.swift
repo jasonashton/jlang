@@ -115,6 +115,7 @@ struct ReaderPreferences: DynamicProperty {
 
 struct SettingsView: View {
     @Binding var appearance: AppAppearance
+    let model: ReaderModel
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage("readingMode") private var readingMode = ReaderMode.sentence
@@ -177,6 +178,12 @@ struct SettingsView: View {
 
                 Section {
                     Button("Reset reading preferences") { preferences.reset() }
+                }
+                .listRowBackground(Paper.surface)
+
+                Section("Data") {
+                    NavigationLink("Import from LingQ") { LingQImportView(model: model) }
+                        .accessibilityIdentifier("importFromLingQ")
                 }
                 .listRowBackground(Paper.surface)
             }

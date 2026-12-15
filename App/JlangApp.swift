@@ -23,6 +23,7 @@ final class ReaderModel {
     var errorMessage: String?
     private var metadataAttempts: Set<String> = []
     private(set) var metadataInProgress: Set<String> = []
+    private(set) var vocabularyRevision = 0
 
     init() {
         store = LibraryStore(directory: URL.applicationSupportDirectory.appending(path: "jlang", directoryHint: .isDirectory))
@@ -115,6 +116,24 @@ final class ReaderModel {
         try await store.statistics(for: period, containing: date)
     }
 
+    func previewLingQ(_ source: LingQImport) async throws -> LingQImportSummary {
+        try await store.previewLingQ(source)
+    }
+
+    func importLingQ(_ source: LingQImport) async throws -> LingQImportSummary {
+        let summary = try await store.importLingQ(source)
+        if summary.new + summary.updated > 0 { vocabularyRevision += 1 }
+        return summary
+    }
+
+    func transferLingQStreak(days: Int, lastGoalWasToday: Bool) async throws {
+        try await store.transferLingQStreak(days: days, lastGoalWasToday: lastGoalWasToday)
+    }
+
+    func importedPhrases() async throws -> [ImportedPhrase] {
+        try await store.importedPhrases()
+    }
+
     private func lookUpMetadataIfNeeded(for book: LibraryBook) {
         guard !book.hasCover || book.author == nil, metadataAttempts.insert(book.id).inserted else { return }
         Task { _ = try? await fetchMetadata(for: book) }
@@ -154,6 +173,7 @@ private struct ReaderRoot: View {
                     loadVocabulary: model.prepareVocabulary(for:),
                     saveWordCard: model.saveWordCard(_:for:)
                 )
+                .id(model.vocabularyRevision)
             } else if model.isReady {
                 LibraryView(
                     books: model.books,
@@ -186,7 +206,7 @@ private struct ReaderRoot: View {
             StatsView(load: model.statistics(for:containing:))
         }
         .sheet(isPresented: $showsSettings) {
-            SettingsView(appearance: $appearance)
+            SettingsView(appearance: $appearance, model: model)
                 .preferredColorScheme(appearance.colorScheme)
         }
         .alert("jlang", isPresented: Binding(

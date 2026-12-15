@@ -1,5 +1,10 @@
 import Foundation
 
+struct LingQStreak: Codable {
+    let days: Int
+    let lastStudyDay: Int
+}
+
 public enum StudyPeriod: String, CaseIterable, Sendable {
     case day = "Day"
     case week = "Week"
@@ -52,34 +57,43 @@ public struct StudyStatistics: Sendable {
 
     init(
         daily: [Int: StudyTotals], knownWords: Int, learningWords: Int,
-        period: StudyPeriod, containing date: Date, today: Date, calendar: Calendar
+        period: StudyPeriod, containing date: Date, today: Date, calendar: Calendar, lingQStreak: LingQStreak?
     ) {
         self.knownWords = knownWords
         self.learningWords = learningWords
         let interval = period.calendarComponent.flatMap { calendar.dateInterval(of: $0, for: date) }
         let today = calendar.startOfDay(for: today)
-        var streak = 0
-        var best = 0
-        var previous: Date?
+        var spans: [ClosedRange<Date>] = []
+        if let lingQStreak, LingQImport.validStreak(lingQStreak.days),
+           let last = calendar.date(forStudyDay: lingQStreak.lastStudyDay), last <= today,
+           let first = calendar.date(byAdding: .day, value: 1 - lingQStreak.days, to: last) {
+            spans.append(first...last)
+        }
         var total = StudyTotals()
         var activeDays = 0
         var days: [Day] = []
         for (key, activity) in daily.sorted(by: { $0.key < $1.key }) {
             guard let day = calendar.date(forStudyDay: key), day <= today else { continue }
-            if activity.isActive {
-                let yesterday = calendar.date(byAdding: .day, value: -1, to: day)
-                streak = previous == yesterday ? streak + 1 : 1
-                best = max(best, streak)
-                previous = day
-            }
+            if activity.isActive { spans.append(day...day) }
             if let interval, !(day >= interval.start && day < interval.end) { continue }
             total.add(activity)
             if activity.isActive { activeDays += 1 }
             days.append(Day(date: day, totals: activity))
         }
+        var streaks: [ClosedRange<Date>] = []
+        for span in spans.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = streaks.last,
+               let next = calendar.date(byAdding: .day, value: 1, to: last.upperBound), span.lowerBound <= next {
+                streaks[streaks.count - 1] = last.lowerBound...max(last.upperBound, span.upperBound)
+            } else {
+                streaks.append(span)
+            }
+        }
+        let lengths = streaks.map { 1 + (calendar.dateComponents([.day], from: $0.lowerBound, to: $0.upperBound).day ?? 0) }
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
-        currentStreak = previous == today || previous == yesterday ? streak : 0
-        longestStreak = best
+        let lastActivity = streaks.last?.upperBound
+        currentStreak = lastActivity == today || lastActivity == yesterday ? (lengths.last ?? 0) : 0
+        longestStreak = lengths.max() ?? 0
         self.days = days
         totals = total
         self.activeDays = activeDays

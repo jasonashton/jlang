@@ -67,6 +67,21 @@ public struct Book: Codable, Equatable, Sendable {
         chapters.prefix(position.chapter).reduce(position.sentence + 1) { $0 + $1.sentences.count }
     }
 
+    public func positions(matching text: String, limit: Int = 50) -> [ReadingPosition] {
+        let query = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !query.isEmpty, limit > 0 else { return [] }
+
+        var matches: [ReadingPosition] = []
+        for (chapterIndex, chapter) in chapters.enumerated() {
+            for (sentenceIndex, sentence) in chapter.sentences.enumerated()
+                where sentence.localizedStandardContains(query) {
+                matches.append(ReadingPosition(chapter: chapterIndex, sentence: sentenceIndex))
+                if matches.count == limit { return matches }
+            }
+        }
+        return matches
+    }
+
     func position(ofOrdinal ordinal: Int) -> ReadingPosition? {
         guard ordinal > 0 else { return nil }
         var remaining = ordinal - 1

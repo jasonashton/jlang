@@ -35,6 +35,7 @@ public actor LibraryStore {
         var openBookID: String?
         var encounteredForms: Set<String>?
         var readingActivity: [Int: ReadingActivity]?
+        var lingQStreak: LingQStreak?
     }
 
     private struct ReadingActivity: Codable {
@@ -263,20 +264,64 @@ public actor LibraryStore {
         }
         record.update(saved, on: calendar.studyDay(for: date))
         next[spelling] = record
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(next).write(to: wordCardsURL, options: .atomic)
-        cards = next
+        try saveCards(next)
         return saved
+    }
+
+    public func previewLingQ(_ source: LingQImport) throws -> LingQImportSummary {
+        try mergeLingQ(source, save: false)
+    }
+
+    public func importLingQ(_ source: LingQImport) throws -> LingQImportSummary {
+        try mergeLingQ(source, save: true)
+    }
+
+    private func mergeLingQ(_ source: LingQImport, save: Bool) throws -> LingQImportSummary {
+        var next = try loadWordCards()
+        var result = LingQImportSummary()
+        for entry in source.entries {
+            if var existing = next[entry.id] {
+                if existing.mergeLingQ(entry.card) {
+                    next[entry.id] = existing
+                    result.updated += 1
+                } else {
+                    result.unchanged += 1
+                }
+            } else {
+                next[entry.id] = StoredWordCard(lingQ: entry.card)
+                result.new += 1
+            }
+        }
+        if save, result.new + result.updated > 0 { try saveCards(next) }
+        return result
+    }
+
+    public func importedPhrases() throws -> [ImportedPhrase] {
+        try loadWordCards().compactMap { spelling, record in
+            spelling.contains(" ") ? ImportedPhrase(id: spelling, card: record.card) : nil
+        }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+    }
+
+    public func transferLingQStreak(days: Int, lastGoalWasToday: Bool, on date: Date = .now) throws {
+        guard LingQImport.validStreak(days),
+              let anchor = calendar.date(byAdding: .day, value: lastGoalWasToday ? 0 : -1, to: date) else {
+            throw LingQImport.ImportError.invalidStreak
+        }
+        var next = try loadCatalog()
+        next.lingQStreak = LingQStreak(days: days, lastStudyDay: calendar.studyDay(for: anchor))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try save(next)
     }
 
     public func statistics(
         for period: StudyPeriod, containing date: Date, today: Date = .now
     ) throws -> StudyStatistics {
-        let reading = try loadCatalog().readingActivity ?? [:]
+        let catalog = try loadCatalog()
+        let reading = catalog.readingActivity ?? [:]
         var daily = reading.mapValues { StudyTotals(wordsRead: $0.words, sentencesRead: $0.sentences) }
         var known = 0
         var learning = 0
-        for record in try loadWordCards().values {
+        for (spelling, record) in try loadWordCards() where !spelling.contains(" ") {
             if record.card.status == .learned { known += 1 }
             if record.card.status == .learning { learning += 1 }
             if let added = record.milestones.added, added > 0 { daily[added, default: StudyTotals()].wordsAdded += 1 }
@@ -284,7 +329,8 @@ public actor LibraryStore {
             if let known = record.milestones.known, known > 0 { daily[known, default: StudyTotals()].newKnownWords += 1 }
         }
         return StudyStatistics(daily: daily, knownWords: known, learningWords: learning,
-                               period: period, containing: date, today: today, calendar: calendar)
+                               period: period, containing: date, today: today, calendar: calendar,
+                               lingQStreak: catalog.lingQStreak)
     }
 
     private func readBook(for entry: inout LibraryBook) throws -> Book {
@@ -310,6 +356,12 @@ public actor LibraryStore {
     }
 
     private var wordCardsURL: URL { directory.appendingPathComponent("word-cards.json") }
+
+    private func saveCards(_ next: [String: StoredWordCard]) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(next).write(to: wordCardsURL, options: .atomic)
+        cards = next
+    }
 
     private func loadWordCards() throws -> [String: StoredWordCard] {
         if let cards { return cards }

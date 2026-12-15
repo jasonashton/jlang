@@ -40,7 +40,8 @@ public struct ReadingVocabulary: Equatable, Sendable {
 
     public var wordGloss: String? {
         guard card.status != .learned, card.status != .ignored else { return nil }
-        let saved = card.meaning.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let saved = card.meaning.split(whereSeparator: \.isNewline).first?
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         if !saved.isEmpty { return saved }
         guard meanings.count == 1, let meaning = meanings.first,
               let gloss = meaning.gloss.split(separator: "\n").first else { return nil }
@@ -68,13 +69,14 @@ struct StoredWordCard: Codable {
         var known: Int?
     }
 
-    private enum CodingKeys: String, CodingKey { case milestones }
+    private enum CodingKeys: String, CodingKey { case milestones, uneditedLingQImport }
 
     // A zero day preserves an existing milestone whose date is unknown.
     private static let undated = 0
 
     private(set) var card: WordCard
     private(set) var milestones = Milestones()
+    private(set) var uneditedLingQImport = false
 
     init(card: WordCard) {
         self.card = card
@@ -89,12 +91,14 @@ struct StoredWordCard: Codable {
         self.init(card: try WordCard(from: decoder))
         let container = try decoder.container(keyedBy: CodingKeys.self)
         milestones = try container.decodeIfPresent(Milestones.self, forKey: .milestones) ?? milestones
+        uneditedLingQImport = try container.decodeIfPresent(Bool.self, forKey: .uneditedLingQImport) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
         try card.encode(to: encoder)
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(milestones, forKey: .milestones)
+        if uneditedLingQImport { try container.encode(true, forKey: .uneditedLingQImport) }
     }
 
     mutating func update(_ next: WordCard, on day: Int) {
@@ -105,6 +109,30 @@ struct StoredWordCard: Codable {
             if milestones.learned == nil, hadBeenAdded { milestones.learned = day }
         }
         card = next
+        uneditedLingQImport = false
+    }
+
+    init(lingQ card: WordCard) {
+        self.init(card: card)
+        uneditedLingQImport = true
+    }
+
+    mutating func mergeLingQ(_ incoming: WordCard) -> Bool {
+        var merged = card
+        let unmarked = card.status == .unencountered || card.status == .encountered
+        if unmarked || (uneditedLingQImport && incoming.status == .learned) {
+            merged.status = incoming.status
+        }
+        if merged.meaning.isEmpty { merged.meaning = incoming.meaning }
+        if (unmarked || uneditedLingQImport), incoming.wasLearning == true { merged.wasLearning = true }
+        guard merged != card else { return false }
+
+        let historical = StoredWordCard(card: merged).milestones
+        milestones.added = milestones.added ?? historical.added
+        milestones.learned = milestones.learned ?? historical.learned
+        milestones.known = milestones.known ?? historical.known
+        card = merged
+        return true
     }
 
     private static func isSavedForStudy(_ card: WordCard) -> Bool {
