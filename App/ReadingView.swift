@@ -4,6 +4,8 @@ import SwiftUI
 struct ReadingView: View {
     let session: ReadingSession
     let speech: PolishSpeech
+    let chapterAudioState: ChapterAudioState
+    let toggleChapterListening: () -> Void
     let studyProgress: ReadingStudyProgress
     let isBusy: Bool
     let showLibrary: () -> Void
@@ -44,6 +46,8 @@ struct ReadingView: View {
                     PaginatedReadingView(
                         book: session.book,
                         speech: speech,
+                        chapterAudioState: chapterAudioState,
+                        toggleChapterListening: toggleChapterListening,
                         position: position,
                         showsPage: mode == .page,
                         isBusy: isBusy,

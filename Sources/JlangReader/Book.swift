@@ -43,12 +43,13 @@ public struct Book: Codable, Equatable, Sendable {
             && chapters[position.chapter].sentences.indices.contains(position.sentence)
     }
 
-    public func position(after position: ReadingPosition) -> ReadingPosition? {
+    public func position(after position: ReadingPosition, withinChapter: Bool = false) -> ReadingPosition? {
         guard contains(position) else { return nil }
         let nextSentence = position.sentence + 1
         if chapters[position.chapter].sentences.indices.contains(nextSentence) {
             return ReadingPosition(chapter: position.chapter, sentence: nextSentence)
         }
+        guard !withinChapter else { return nil }
         let nextChapter = position.chapter + 1
         return chapters.indices.contains(nextChapter) ? ReadingPosition(chapter: nextChapter) : nil
     }

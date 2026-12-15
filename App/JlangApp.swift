@@ -15,6 +15,12 @@ struct JlangApp: App {
 @Observable
 @MainActor
 final class ReaderModel {
+    private struct ChapterPlayback {
+        let id = UUID()
+        let chapter: Int
+        var isPaused = false
+    }
+
     private let store: LibraryStore
     let speech = PolishSpeech()
     var books: [LibraryBook] = []
@@ -31,6 +37,12 @@ final class ReaderModel {
     private(set) var latestStudyDate = Calendar.autoupdatingCurrent.startOfDay(for: .now)
     var studyGoal: StudyGoal { studyProgress.goal }
     @ObservationIgnored private var studyClock = StudyClock()
+    private var chapterPlayback: ChapterPlayback?
+
+    var chapterAudioState: ChapterAudioState {
+        guard let chapterPlayback else { return .idle }
+        return chapterPlayback.isPaused ? .paused : .playing
+    }
 
     init() {
         store = LibraryStore(directory: URL.applicationSupportDirectory.appending(path: "jlang", directoryHint: .isDirectory))
@@ -69,19 +81,87 @@ final class ReaderModel {
     }
 
     func move(to position: ReadingPosition, passing sentences: Range<Int>?) async {
+        guard !isBusy, position != session?.entry.position else { return }
+        if let chapterPlayback {
+            if position.chapter == chapterPlayback.chapter {
+                speech.stop(.readingChapter, reportsCancellation: false)
+            } else {
+                stopChapterListening()
+            }
+        }
         await update { session = try await store.move(to: position, passing: sentences) }
+        if let chapterPlayback, !chapterPlayback.isPaused {
+            if session?.entry.position == position {
+                playChapterSentence()
+            } else {
+                stopChapterListening()
+            }
+        }
     }
 
     func finish(passing sentences: Range<Int>) async {
+        stopChapterListening()
         await update { session = try await store.finish(passing: sentences) }
     }
 
     func close() async {
+        stopChapterListening()
         await update {
             try await store.closeBook()
             books = try await store.books()
             session = nil
         }
+    }
+
+    func toggleChapterListening() {
+        guard !isBusy, let position = session?.entry.position else { return }
+        switch chapterAudioState {
+        case .idle:
+            chapterPlayback = ChapterPlayback(chapter: position.chapter)
+            playChapterSentence()
+        case .playing:
+            chapterPlayback?.isPaused = true
+            if !speech.pause(.readingChapter) {
+                speech.stop(.readingChapter, reportsCancellation: false)
+            }
+        case .paused:
+            chapterPlayback?.isPaused = false
+            if !speech.resume(.readingChapter) { playChapterSentence() }
+        }
+    }
+
+    func stopChapterListening() {
+        chapterPlayback = nil
+        speech.stop(.readingChapter)
+    }
+
+    private func playChapterSentence() {
+        guard let session, let playback = chapterPlayback else { return }
+        let position = session.entry.position
+        let sentence = session.book.chapters[position.chapter].sentences[position.sentence]
+        speech.stop(.readingChapter, reportsCancellation: false)
+        let didStart = speech.play(.readingChapter, text: sentence) { [weak self] finished in
+            guard let self, chapterPlayback?.id == playback.id else { return }
+            if finished {
+                Task { await self.advanceAfterListening(from: position, playbackID: playback.id) }
+            } else {
+                stopChapterListening()
+            }
+        }
+        if !didStart {
+            stopChapterListening()
+            errorMessage = "Download a Polish voice in iPhone Settings under Accessibility → Read & Speak → Voices, then try again."
+        }
+    }
+
+    private func advanceAfterListening(from position: ReadingPosition, playbackID: UUID) async {
+        guard let session, session.entry.position == position, !isBusy, speech.playing != .readingChapter,
+              let chapterPlayback, chapterPlayback.id == playbackID, !chapterPlayback.isPaused else { return }
+        guard let next = session.book.position(after: position, withinChapter: true) else {
+            stopChapterListening()
+            return
+        }
+        await move(to: next, passing: nil)
     }
 
     func coverURL(for book: LibraryBook) -> URL? {
@@ -316,6 +396,8 @@ private struct ReaderRoot: View {
                 ReadingView(
                     session: session,
                     speech: model.speech,
+                    chapterAudioState: model.chapterAudioState,
+                    toggleChapterListening: model.toggleChapterListening,
                     studyProgress: ReadingStudyProgress(model: model),
                     isBusy: model.isBusy,
                     showLibrary: { Task { await model.close() } },
@@ -398,12 +480,14 @@ private struct ReaderRoot: View {
         }
         .onChange(of: studyContext, initial: true) { _, context in
             model.beginStudy(idleLimit: context.map { $0.mode == .page ? 300 : 60 })
+            if context?.mode != .sentence { model.stopChapterListening() }
             if context == nil { model.speech.stop() }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 if showsSettings || !model.speech.voices.isEmpty { model.speech.refreshVoices() }
             } else {
+                model.stopChapterListening()
                 model.speech.stop()
             }
         }

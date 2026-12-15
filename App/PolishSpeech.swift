@@ -1,6 +1,20 @@
 import AVFoundation
 import SwiftUI
 
+enum ChapterAudioState {
+    case idle, playing, paused
+
+    var title: String {
+        switch self {
+        case .idle: "Play from here"
+        case .playing: "Pause chapter audio"
+        case .paused: "Resume chapter audio"
+        }
+    }
+
+    var icon: String { self == .playing ? "pause.fill" : "play.fill" }
+}
+
 enum SpeechSpeed: String, CaseIterable {
     case verySlow = "Very slow"
     case slow = "Slow"
@@ -27,6 +41,7 @@ enum SpeechSpeed: String, CaseIterable {
 final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
     enum Target: Equatable {
         case sentence
+        case readingChapter
         case word(UUID)
         case reviewWord
         case reviewSentence
@@ -40,6 +55,7 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var playing: Target?
 
     @ObservationIgnored private var utteranceID: ObjectIdentifier?
+    @ObservationIgnored private var completion: ((Bool) -> Void)?
     @ObservationIgnored private lazy var synthesizer: AVSpeechSynthesizer = {
         let synthesizer = AVSpeechSynthesizer()
         synthesizer.delegate = self
@@ -71,9 +87,15 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func toggle(_ target: Target, text: String) -> Bool {
-        let wasPlaying = playing == target
+        if playing == target {
+            stop()
+            return true
+        }
+        return play(target, text: text)
+    }
+
+    func play(_ target: Target, text: String, completion: ((Bool) -> Void)? = nil) -> Bool {
         stop()
-        guard !wasPlaying else { return true }
         if voices.isEmpty { refreshVoices() }
 
         let defaults = UserDefaults.standard
@@ -86,31 +108,47 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         utterance.voice = voice
         utterance.rate = speed.rate
         utteranceID = ObjectIdentifier(utterance)
+        self.completion = completion
         playing = target
         synthesizer.speak(utterance)
         return true
     }
 
-    func stop(_ target: Target? = nil) {
+    func pause(_ target: Target) -> Bool {
+        playing == target && synthesizer.pauseSpeaking(at: .immediate)
+    }
+
+    func resume(_ target: Target) -> Bool {
+        playing == target && synthesizer.continueSpeaking()
+    }
+
+    func stop(_ target: Target? = nil, reportsCancellation: Bool = true) {
         guard let playing, target == nil || playing == target else { return }
-        self.playing = nil
-        utteranceID = nil
+        let callback = clearPlayback()
         synthesizer.stopSpeaking(at: .immediate)
+        if reportsCancellation { callback?(false) }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        clearPlayback(ObjectIdentifier(utterance))
+        endPlayback(ObjectIdentifier(utterance), finished: true)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        clearPlayback(ObjectIdentifier(utterance))
+        endPlayback(ObjectIdentifier(utterance), finished: false)
     }
 
-    private nonisolated func clearPlayback(_ id: ObjectIdentifier) {
+    private func clearPlayback() -> ((Bool) -> Void)? {
+        let callback = completion
+        completion = nil
+        playing = nil
+        utteranceID = nil
+        return callback
+    }
+
+    private nonisolated func endPlayback(_ id: ObjectIdentifier, finished: Bool) {
         Task { @MainActor [weak self] in
             guard let self, utteranceID == id else { return }
-            playing = nil
-            utteranceID = nil
+            clearPlayback()?(finished)
         }
     }
 }

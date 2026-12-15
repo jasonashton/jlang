@@ -45,6 +45,26 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(reopened.entry.position, target)
     }
 
+    func testListeningNavigationStopsWithinTheChapterAndSavesThePosition() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = directory.appendingPathComponent("library")
+        let store = LibraryStore(directory: library)
+        let session = try await store.importBook(from: writeBook(to: directory))
+        let book = session.book
+        let start = session.entry.position
+        let next = try XCTUnwrap(book.position(after: start, withinChapter: true))
+        XCTAssertEqual(next, ReadingPosition(chapter: start.chapter, sentence: start.sentence + 1))
+        _ = try await store.move(to: next)
+        let reopened = LibraryStore(directory: library)
+        let resumed = try await reopened.resume()
+        XCTAssertEqual(resumed?.entry.position, next)
+
+        let last = ReadingPosition(chapter: 0, sentence: book.chapters[0].sentences.count - 1)
+        XCTAssertNil(book.position(after: last, withinChapter: true))
+        XCTAssertEqual(book.position(after: last), ReadingPosition(chapter: 1))
+    }
+
     func testReviewFindsAnExactExampleInAnImportedBook() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

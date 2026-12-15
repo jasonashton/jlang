@@ -5,6 +5,8 @@ import Translation
 struct PaginatedReadingView: View {
     let book: Book
     let speech: PolishSpeech
+    let chapterAudioState: ChapterAudioState
+    let toggleChapterListening: () -> Void
     let position: ReadingPosition
     let showsPage: Bool
     let isBusy: Bool
@@ -114,6 +116,18 @@ struct PaginatedReadingView: View {
                         }
 
                     if !showsPage {
+                        Button {
+                            studyInteraction()
+                            toggleChapterListening()
+                        } label: {
+                            Label(chapterAudioState.title, systemImage: chapterAudioState.icon)
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .disabled(isBusy)
+                        .accessibilityIdentifier("chapterListening")
+
                         SpeechPlaybackButton(
                             speech: speech,
                             target: .sentence,
