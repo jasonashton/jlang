@@ -202,19 +202,24 @@ public enum WolneLektury {
     }
 
     private static func validate(_ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw CatalogError.invalidResponse
+        guard let http = response as? HTTPURLResponse else { throw CatalogError.invalidResponse }
+        switch http.statusCode {
+        case 200..<300: return
+        case 429, 500..<600: throw CatalogError.serviceUnavailable
+        default: throw CatalogError.invalidResponse
         }
     }
 
-    private enum CatalogError: LocalizedError {
+    public enum CatalogError: LocalizedError {
         case unavailableEPUB
         case invalidResponse
+        case serviceUnavailable
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .unavailableEPUB: "Wolne Lektury doesn’t offer this title as an EPUB."
             case .invalidResponse: "Wolne Lektury couldn’t complete the request. Try again in a moment."
+            case .serviceUnavailable: "Wolne Lektury is temporarily unavailable. Try again later."
             }
         }
     }

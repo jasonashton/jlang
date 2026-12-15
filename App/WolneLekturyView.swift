@@ -7,6 +7,7 @@ struct WolneLekturyView: View {
     let model: ReaderModel
     let close: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("wolneLekturySort") private var sort: WolneLekturySort = .catalogOrder
 
     @State private var catalog: WolneLekturyCatalog?
@@ -19,6 +20,8 @@ struct WolneLekturyView: View {
     @State private var path: [WolneLekturyBook] = []
     @State private var translationAttempt = 0
     @State private var translationUnavailable = false
+    @State private var checksAllBooks = false
+    @State private var batchMessage: String?
 
     var body: some View {
         if #available(iOS 18.0, *) {
@@ -73,6 +76,10 @@ struct WolneLekturyView: View {
             } catch {
                 if !Task.isCancelled { loadFailed = true }
             }
+        }
+        .task(id: checksAllBooks && scenePhase == .active) {
+            guard checksAllBooks, scenePhase == .active, let catalog else { return }
+            await checkRemainingBooks(in: catalog)
         }
     }
 
@@ -162,13 +169,7 @@ struct WolneLekturyView: View {
                     }
                 }
                 .frame(minHeight: 48)
-                if sort != .catalogOrder, let first = books.first,
-                   coverage[BookVocabularyCoverage.key(for: first)]?.fraction == nil {
-                    Text("Open a book to check its known-word percentage.")
-                        .font(.footnote)
-                        .foregroundStyle(Paper.secondary)
-                        .padding(.bottom, 10)
-                }
+                catalogCoverageControls(catalog, coverage: coverage)
             }
             .font(.subheadline.weight(.medium))
             .buttonStyle(.borderless)
@@ -181,6 +182,68 @@ struct WolneLekturyView: View {
         }
     }
 
+    @ViewBuilder
+    private func catalogCoverageControls(
+        _ catalog: WolneLekturyCatalog, coverage: [String: BookVocabularyCoverage]
+    ) -> some View {
+        let checked = catalog.books.filter { coverage[BookVocabularyCoverage.key(for: $0)] != nil }.count
+        if checked < catalog.books.count || batchMessage != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    if checksAllBooks {
+                        Button("Pause", systemImage: "pause.circle") { checksAllBooks = false }
+                            .accessibilityLabel("Pause catalog vocabulary check")
+                    } else if checked < catalog.books.count {
+                        Button(checked == 0 ? "Check all books" : "Check remaining books",
+                               systemImage: "checkmark.circle") {
+                            batchMessage = nil
+                            checksAllBooks = true
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if checked > 0 || checksAllBooks {
+                        Text("\(checked.formatted()) of \(catalog.books.count.formatted()) checked")
+                            .monospacedDigit()
+                            .foregroundStyle(Paper.secondary)
+                    }
+                }
+                if checksAllBooks {
+                    ProgressView(value: Double(checked), total: Double(catalog.books.count))
+                        .accessibilityLabel("Catalog vocabulary check")
+                } else if let batchMessage {
+                    Text(batchMessage).foregroundStyle(Paper.secondary)
+                }
+            }
+            .font(.footnote)
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func checkRemainingBooks(in catalog: WolneLekturyCatalog) async {
+        var skipped = 0
+        for book in catalog.books {
+            guard !Task.isCancelled else { return }
+            guard model.bookVocabularyCoverage[BookVocabularyCoverage.key(for: book)] == nil else { continue }
+            do {
+                try await model.refreshBookVocabularyCoverage(for: book, force: false)
+            } catch {
+                guard !Task.isCancelled else { return }
+                switch error {
+                case is URLError, WolneLektury.CatalogError.serviceUnavailable:
+                    batchMessage = "Paused. \(error.localizedDescription)"
+                    checksAllBooks = false
+                    return
+                default:
+                    skipped += 1
+                }
+            }
+            do { try await Task.sleep(for: .milliseconds(300)) }
+            catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        batchMessage = skipped == 0 ? "Catalog check complete." : "Couldn’t check \(skipped.formatted()) titles."
+        checksAllBooks = false
+    }
 }
 
 private struct WolneLekturyFilterView: View {
