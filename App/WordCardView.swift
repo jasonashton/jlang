@@ -3,6 +3,7 @@ import SwiftUI
 
 private extension NSAttributedString.Key {
     static let readerWord = Self("jlang.readerWord")
+    static let readerSentence = Self("jlang.readerSentence")
 }
 
 struct ReaderWord: Identifiable {
@@ -11,6 +12,7 @@ struct ReaderWord: Identifiable {
     let anchor: CGRect
     let textViewID: UUID
     let range: NSRange
+    let sentence: String
 }
 
 enum WordMark: Equatable {
@@ -60,6 +62,7 @@ struct ReaderTypography: Equatable {
                                       range: NSRange(location: 0, length: fragment.length))
             }
             if withWords {
+                fragment.addAttribute(.readerSentence, value: index, range: NSRange(location: 0, length: fragment.length))
                 for range in WordForms.ranges(in: sentence) {
                     fragment.addAttribute(.readerWord, value: String(sentence[range]), range: NSRange(range, in: sentence))
                 }
@@ -122,6 +125,7 @@ struct TappableReadingText: UIViewRepresentable {
         let textChanged = coordinator.content != content
         if textChanged {
             coordinator.content = content
+            view.sentences = sentences
             view.attributedText = typography.text(
                 from: sentences, startingParagraphs: startingParagraphs, highlighted: highlighted, withWords: true
             )
@@ -256,6 +260,7 @@ final class ReaderTextView: UITextView {
     let id = UUID()
     var retainedStorage: NSTextStorage?
     var openWord: ((ReaderWord) -> Void)?
+    var sentences: ArraySlice<String> = []
 
     @discardableResult
     func activate(at point: CGPoint) -> Bool {
@@ -273,7 +278,10 @@ final class ReaderTextView: UITextView {
     }
 
     func activate(form: String, at range: NSRange) {
-        openWord?(ReaderWord(form: form, anchor: convert(bounds(for: range), to: nil), textViewID: id, range: range))
+        guard let index = textStorage.attribute(.readerSentence, at: range.location, effectiveRange: nil) as? Int,
+              sentences.indices.contains(index) else { return }
+        openWord?(ReaderWord(form: form, anchor: convert(bounds(for: range), to: nil), textViewID: id,
+                             range: range, sentence: sentences[index]))
     }
 
     fileprivate func bounds(for range: NSRange) -> CGRect {
@@ -434,7 +442,7 @@ struct WordCardView: View {
     let lookup: ReadingVocabulary?
     let lookupError: String?
     let studyInteraction: () -> Void
-    let save: (WordCard, String) async throws -> Void
+    let save: (WordCard) async throws -> Void
     let close: () -> Void
 
     @State private var errorMessage: String?
@@ -594,7 +602,7 @@ struct WordCardView: View {
         Task {
             defer { isSaving = false }
             do {
-                try await save(updated, word.form)
+            try await save(updated)
                 if dismiss { close() }
             } catch {
                 errorMessage = error.localizedDescription

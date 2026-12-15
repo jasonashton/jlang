@@ -154,6 +154,33 @@ final class ReaderTests: XCTestCase {
         XCTAssertTrue(PolishDictionary.meanings(for: "przełożył").contains { $0.gloss.contains("to translate") })
     }
 
+    func testSavedVocabularyKeepsFormsAndFirstLearningPassageAfterRelaunch() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LibraryStore(directory: directory)
+        let first = VocabularySource(bookTitle: "Podróż", sentence: "Nie widziałem psa.")
+        let later = VocabularySource(bookTitle: "Inna książka", sentence: "Poszukaj psa.")
+        try await store.saveWordCard(WordCard(status: .learning), for: "Psa", source: first)
+        try await store.saveWordCard(WordCard(status: .learning), for: "psa", source: later)
+        try await store.saveWordCard(WordCard(status: .ignored), for: "pies", source: later)
+        let edited = try await store.saveVocabularyEntry(WordCard(meaning: "dog", status: .learned), for: "psa")
+        XCTAssertEqual(edited.source, first)
+
+        let reopened = LibraryStore(directory: directory)
+        let entries = try await reopened.savedVocabulary()
+        XCTAssertEqual(entries.map(\.id), ["pies", "psa"])
+        XCTAssertEqual(entries.first?.card.status, .ignored)
+        XCTAssertNil(entries.first?.source)
+        XCTAssertEqual(entries.last, edited)
+    }
+
+    func testRelatedVocabularyIncludesSavedDictionaryAndSGJPForms() {
+        let meanings = PolishDictionary.meanings(for: "troll")
+        let related = PolishDictionary.relatedSpellings(for: meanings, among: ["trollów", "pies"])
+        let noun = meanings.first { $0.headword == "troll" && $0.partOfSpeech == "noun" }
+        XCTAssertEqual(noun.flatMap { related[$0.id] }, ["trollów"])
+    }
+
     func testSGJPFallbackFindsInflectionsAndKeepsIncompleteAnalysesOutOfInlineGlosses() {
         let lookup = PolishDictionary.meanings(forSpellings: ["trollów", "większe", "sol"])
         let trolls = ReadingVocabulary(card: WordCard(), meanings: lookup["trollów"] ?? [])

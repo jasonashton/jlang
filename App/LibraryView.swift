@@ -10,6 +10,7 @@ struct LibraryView: View {
     let open: (LibraryBook) -> Void
     let showInfo: (LibraryBook) -> Void
     let showStats: () -> Void
+    let showVocabulary: () -> Void
     let showSettings: () -> Void
     let showImport: () -> Void
 
@@ -76,6 +77,8 @@ struct LibraryView: View {
 
     private var headerActions: some View {
         HStack(spacing: 8) {
+            headerButton("Vocabulary", icon: "text.book.closed", action: showVocabulary)
+                .accessibilityIdentifier("openVocabulary")
             headerButton("Stats", icon: "chart.bar.xaxis", action: showStats)
                 .accessibilityIdentifier("openStats")
             headerButton("Settings", icon: "gearshape", action: showSettings)

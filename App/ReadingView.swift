@@ -12,7 +12,7 @@ struct ReadingView: View {
     let move: (ReadingPosition, Range<Int>?) -> Void
     let finish: (Range<Int>) -> Void
     let loadVocabulary: (Set<String>) async throws -> [String: ReadingVocabulary]
-    let saveWordCard: (WordCard, String) async throws -> WordCard
+    let saveWordCard: (WordCard, String, VocabularySource) async throws -> WordCard
     let studyInteraction: () -> Void
     @Binding var showsContents: Bool
     @AppStorage("readingMode") private var mode = ReaderMode.sentence
@@ -102,7 +102,7 @@ struct ReadingView: View {
                         lookup: vocabulary[WordForms.key(for: word.form)],
                         lookupError: lookupError,
                         studyInteraction: studyInteraction,
-                        save: save,
+                        save: { try await save($0, for: word) },
                         close: { if selectedWord?.id == word.id { dismissWord() } }
                     )
                     .background(Paper.background, in: RoundedRectangle(cornerRadius: 17))
@@ -153,10 +153,11 @@ struct ReadingView: View {
         }
     }
 
-    private func save(_ card: WordCard, for word: String) async throws {
+    private func save(_ card: WordCard, for word: ReaderWord) async throws {
         studyInteraction()
-        let saved = try await saveWordCard(card, word)
-        vocabulary[WordForms.key(for: word)]?.card = saved
+        let source = VocabularySource(bookTitle: session.entry.title, sentence: word.sentence)
+        let saved = try await saveWordCard(card, word.form, source)
+        vocabulary[WordForms.key(for: word.form)]?.card = saved
     }
 
     private var header: some View {

@@ -114,8 +114,16 @@ final class ReaderModel {
         })
     }
 
-    func saveWordCard(_ card: WordCard, for word: String) async throws -> WordCard {
-        try await store.saveWordCard(card, for: word)
+    func saveWordCard(_ card: WordCard, for word: String, source: VocabularySource) async throws -> WordCard {
+        try await store.saveWordCard(card, for: word, source: source)
+    }
+
+    func savedVocabulary() async throws -> [SavedVocabularyEntry] {
+        try await store.savedVocabulary()
+    }
+
+    func saveVocabularyEntry(_ card: WordCard, for word: String) async throws -> SavedVocabularyEntry {
+        try await store.saveVocabularyEntry(card, for: word)
     }
 
     func statistics(for period: StudyPeriod, containing date: Date) async throws -> StudyStatistics {
@@ -202,6 +210,7 @@ private struct ReaderRoot: View {
     @AppStorage("readingMode") private var readingMode = ReaderMode.sentence
     @State private var showsImport = false
     @State private var showsStats = false
+    @State private var showsVocabulary = false
     @State private var showsSettings = false
     @State private var showsContents = false
     @State private var infoBook: LibraryBook?
@@ -236,7 +245,7 @@ private struct ReaderRoot: View {
                     move: { position, sentences in Task { await model.move(to: position, passing: sentences) } },
                     finish: { sentences in Task { await model.finish(passing: sentences) } },
                     loadVocabulary: model.prepareVocabulary(for:),
-                    saveWordCard: model.saveWordCard(_:for:),
+                    saveWordCard: model.saveWordCard(_:for:source:),
                     studyInteraction: model.studyInteraction,
                     showsContents: $showsContents
                 )
@@ -250,6 +259,7 @@ private struct ReaderRoot: View {
                     open: { book in Task { await model.open(book) } },
                     showInfo: { infoBook = $0 },
                     showStats: { showsStats = true },
+                    showVocabulary: { showsVocabulary = true },
                     showSettings: { showsSettings = true },
                     showImport: { showsImport = true }
                 )
@@ -273,6 +283,11 @@ private struct ReaderRoot: View {
         }
         .sheet(isPresented: $showsStats) {
             StatsView(load: model.statistics(for:containing:))
+        }
+        .sheet(isPresented: $showsVocabulary, onDismiss: {
+            Task { await model.refreshStudyDisplay(isLibrary: true) }
+        }) {
+            VocabularyView(model: model)
         }
         .sheet(isPresented: $showsSettings) {
             SettingsView(appearance: $appearance, model: model)

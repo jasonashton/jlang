@@ -29,6 +29,22 @@ public struct WordCard: Codable, Equatable, Sendable {
     }
 }
 
+public struct VocabularySource: Codable, Equatable, Sendable {
+    public let bookTitle: String
+    public let sentence: String
+
+    public init(bookTitle: String, sentence: String) {
+        self.bookTitle = bookTitle
+        self.sentence = sentence
+    }
+}
+
+public struct SavedVocabularyEntry: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let card: WordCard
+    public let source: VocabularySource?
+}
+
 public struct ReadingVocabulary: Equatable, Sendable {
     public var card: WordCard
     public let meanings: [DictionaryMeaning]
@@ -100,7 +116,7 @@ struct StoredWordCard: Codable {
         var known: Int?
     }
 
-    private enum CodingKeys: String, CodingKey { case milestones, uneditedLingQImport }
+    private enum CodingKeys: String, CodingKey { case milestones, uneditedLingQImport, source }
 
     // A zero day preserves an existing milestone whose date is unknown.
     private static let undated = 0
@@ -108,6 +124,7 @@ struct StoredWordCard: Codable {
     private(set) var card: WordCard
     private(set) var milestones = Milestones()
     private(set) var uneditedLingQImport = false
+    var source: VocabularySource?
 
     init(card: WordCard) {
         self.card = card
@@ -123,6 +140,7 @@ struct StoredWordCard: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         milestones = try container.decodeIfPresent(Milestones.self, forKey: .milestones) ?? milestones
         uneditedLingQImport = try container.decodeIfPresent(Bool.self, forKey: .uneditedLingQImport) ?? false
+        source = try container.decodeIfPresent(VocabularySource.self, forKey: .source)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -130,6 +148,7 @@ struct StoredWordCard: Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(milestones, forKey: .milestones)
         if uneditedLingQImport { try container.encode(true, forKey: .uneditedLingQImport) }
+        try container.encodeIfPresent(source, forKey: .source)
     }
 
     mutating func update(_ next: WordCard, on day: Int) {

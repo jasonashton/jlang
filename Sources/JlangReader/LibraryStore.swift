@@ -253,8 +253,24 @@ public actor LibraryStore {
         })
     }
 
+    public func savedVocabulary() throws -> [SavedVocabularyEntry] {
+        let polish = Locale(identifier: "pl_PL")
+        return try loadWordCards().compactMap { spelling, record -> SavedVocabularyEntry? in
+            guard !spelling.contains(" ") else { return nil }
+            return SavedVocabularyEntry(id: spelling, card: record.card, source: record.source)
+        }.sorted { $0.id.compare($1.id, locale: polish) == .orderedAscending }
+    }
+
     @discardableResult
-    public func saveWordCard(_ card: WordCard, for word: String, on date: Date = .now) throws -> WordCard {
+    public func saveWordCard(
+        _ card: WordCard, for word: String, source: VocabularySource? = nil, on date: Date = .now
+    ) throws -> WordCard {
+        try saveVocabularyEntry(card, for: word, source: source, on: date).card
+    }
+
+    public func saveVocabularyEntry(
+        _ card: WordCard, for word: String, source: VocabularySource? = nil, on date: Date = .now
+    ) throws -> SavedVocabularyEntry {
         var next = try loadWordCards()
         let spelling = WordForms.key(for: word)
         var record = next[spelling] ?? StoredWordCard(card: WordCard())
@@ -264,9 +280,10 @@ public actor LibraryStore {
             saved.wasLearning = true
         }
         record.update(saved, on: calendar.studyDay(for: date))
+        if saved.status == .learning, record.source == nil { record.source = source }
         next[spelling] = record
         try saveCards(next)
-        return saved
+        return SavedVocabularyEntry(id: spelling, card: saved, source: record.source)
     }
 
     public func previewLingQ(_ source: LingQImport) throws -> LingQImportSummary {
