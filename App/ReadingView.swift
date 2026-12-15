@@ -153,77 +153,88 @@ struct ReadingView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        VStack(spacing: 2) {
+            HStack(spacing: 0) {
                 Button(action: showLibrary) {
-                    Label("Library", systemImage: "chevron.left")
+                    toolbarIcon("Library", systemImage: "chevron.left")
                 }
                 .accessibilityIdentifier("showLibrary")
                 .disabled(isBusy)
-                Spacer()
+                Button {
+                    dismissWord()
+                    showsContents = true
+                } label: {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "list.bullet")
+                            Text("Ch. \(position.chapter + 1)/\(session.book.chapters.count)")
+                                .monospacedDigit()
+                        }
+                        .fixedSize()
+                        Image(systemName: "list.bullet")
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Contents")
+                .accessibilityValue("Chapter \(position.chapter + 1) of \(session.book.chapters.count), \(chapter.title)")
+                .accessibilityIdentifier("showContents")
+
+                Spacer(minLength: 4)
+                Menu {
+                    Picker("Reading mode", selection: $mode) {
+                        ForEach(ReaderMode.allCases, id: \.self) { option in
+                            Label(option.rawValue, systemImage: modeIcon(option)).tag(option)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    toolbarIcon("Reading mode", systemImage: modeIcon(mode))
+                }
+                .accessibilityValue(mode.rawValue)
+                .accessibilityIdentifier("readingMode")
+
                 Button {
                     dismissWord()
                     showInfo()
                 } label: {
-                    Image(systemName: "info.circle")
-                        .frame(minWidth: 32, minHeight: 30)
+                    toolbarIcon("Book info", systemImage: "info.circle")
                 }
-                .accessibilityLabel("Book info")
                 .accessibilityIdentifier("readerBookInfo")
                 Button {
                     dismissWord()
                     showSettings()
                 } label: {
-                    Label("Settings", systemImage: "gearshape")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                    toolbarIcon("Settings", systemImage: "gearshape")
                 }
                 .accessibilityIdentifier("readerSettings")
-                Button {
-                    dismissWord()
-                    showsContents = true
-                } label: {
-                    Label("Contents", systemImage: "list.bullet")
-                }
-                .accessibilityIdentifier("showContents")
             }
             .font(.subheadline.weight(.semibold))
             .buttonStyle(.plain)
             .foregroundStyle(Paper.accent)
-            .padding(.vertical, 8)
-
-            Text(session.book.title)
-                .font(.system(.title3, design: .serif).weight(.medium))
-                .lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
-
-            HStack(alignment: .firstTextBaseline) {
-                Text(chapter.title)
-                    .lineLimit(2)
-                    .accessibilityIdentifier("chapterTitle")
-                Spacer(minLength: 12)
-                Text("Chapter \(position.chapter + 1) of \(session.book.chapters.count)")
-                    .monospacedDigit()
-                    .accessibilityIdentifier("chapterPosition")
-            }
-            .font(.footnote)
-            .foregroundStyle(Paper.secondary)
-
-            Picker("Reading mode", selection: $mode) {
-                ForEach(ReaderMode.allCases, id: \.self) { option in
-                    Text(option.rawValue).tag(option)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("readingMode")
+            .padding(.horizontal, 12)
 
             studyProgress
+                .padding(.horizontal, 24)
         }
-        .padding(.horizontal, 22)
-        .padding(.bottom, 13)
+        .padding(.bottom, 8)
         .background(alignment: .bottom) {
             Rectangle().fill(Paper.rule).frame(height: 1)
+        }
+    }
+
+    private func toolbarIcon(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .labelStyle(.iconOnly)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func modeIcon(_ mode: ReaderMode) -> String {
+        switch mode {
+        case .sentence: "text.alignleft"
+        case .page: "doc.text"
+        case .chapter: "book"
         }
     }
 
@@ -270,16 +281,20 @@ struct ReadingView: View {
 
     private var chapterNavigation: some View {
         HStack {
-            Button("Previous chapter") {
+            Button {
                 studyInteraction()
                 move(ReadingPosition(chapter: position.chapter - 1), nil)
+            } label: {
+                toolbarIcon("Previous chapter", systemImage: "chevron.left")
             }
             .disabled(isBusy || position.chapter == 0)
             Spacer()
             if position.chapter + 1 < session.book.chapters.count {
-                Button("Next chapter") {
+                Button {
                     studyInteraction()
                     move(ReadingPosition(chapter: position.chapter + 1), position.sentence..<chapter.sentences.count)
+                } label: {
+                    toolbarIcon("Next chapter", systemImage: "chevron.right")
                 }
                 .disabled(isBusy)
             } else if session.entry.finishedAt == nil {
@@ -287,12 +302,12 @@ struct ReadingView: View {
                     studyInteraction()
                     finish(position.sentence..<chapter.sentences.count)
                 }
+                .frame(minHeight: 44)
                 .disabled(isBusy)
             }
         }
         .font(.subheadline.weight(.semibold))
-        .padding(.horizontal, 22)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 12)
         .background(Paper.surface)
     }
 

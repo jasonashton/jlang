@@ -19,7 +19,7 @@ struct PaginatedReadingView: View {
     let studyInteraction: () -> Void
     let prepare: (ArraySlice<String>) async -> Void
 
-    @ScaledMetric(relativeTo: .footnote) private var footerHeight = 42
+    @ScaledMetric(relativeTo: .footnote) private var pageFooterHeight = 28
     @ScaledMetric(relativeTo: .body) private var translationHeight = 96
     @State private var pagination: Pagination?
 
@@ -42,8 +42,9 @@ struct PaginatedReadingView: View {
         GeometryReader { geometry in
             let width = max(1, min(620, geometry.size.width - 48))
             let lastChapter = position.chapter + 1 == book.chapters.count
-            let finishHeight: CGFloat = showsPage && lastChapter && !isFinished ? 44 : 0
-            let textHeight = max(1, geometry.size.height - footerHeight - finishHeight - 32)
+            let footerHeight = toggleTranslation != nil || (lastChapter && !isFinished)
+                ? max(44, pageFooterHeight) : pageFooterHeight
+            let textHeight = max(1, geometry.size.height - footerHeight - 32)
             let metric = PageMetric(chapter: position.chapter, width: width, height: textHeight, typography: typography)
             let pages = pagination?.metric == metric ? pagination?.ranges : nil
             let pageIndex = pages?.firstIndex { $0.contains(position.sentence) }
@@ -79,37 +80,13 @@ struct PaginatedReadingView: View {
                     .scrollBounceBehavior(.basedOnSize)
                 }
 
-                VStack(spacing: 0) {
-                    if let toggleTranslation {
-                        Button {
-                            studyInteraction()
-                            toggleTranslation()
-                        } label: {
-                            Text(translation.buttonTitle)
-                                .font(.subheadline.weight(.semibold))
-                                .frame(minHeight: 44)
-                                .padding(.horizontal, 18)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Paper.accent)
-                        .disabled(translation == .working)
-                        .accessibilityIdentifier("translateSentence")
-                    }
-
-                    if lastChapter, !isFinished, range.upperBound == chapter.sentences.count, !showsPage || page != nil {
-                        Button("Finish book") {
-                            turn(forward: true, range: range, pages: pages, pageIndex: pageIndex)
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44)
-                        .disabled(isBusy)
-                    }
-
+                let canFinish = lastChapter && !isFinished && range.upperBound == chapter.sentences.count
+                    && (!showsPage || page != nil)
+                HStack(spacing: 10) {
                     Text(progress(pageIndex: pageIndex, pages: pages))
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(Paper.secondary)
-                        .frame(maxWidth: .infinity, minHeight: footerHeight)
+                        .frame(maxWidth: .infinity, alignment: toggleTranslation != nil || canFinish ? .leading : .center)
                         .accessibilityIdentifier(showsPage ? "pagePosition" : "sentencePosition")
                         .accessibilityAdjustableAction { direction in
                             switch direction {
@@ -118,7 +95,32 @@ struct PaginatedReadingView: View {
                             @unknown default: break
                             }
                         }
+
+                    if canFinish {
+                        Button {
+                            turn(forward: true, range: range, pages: pages, pageIndex: pageIndex)
+                        } label: {
+                            footerLabel("Finish book", systemImage: "checkmark")
+                        }
+                        .disabled(isBusy)
+                    }
+
+                    if let toggleTranslation {
+                        Button {
+                            studyInteraction()
+                            toggleTranslation()
+                        } label: {
+                            footerLabel(translation.buttonTitle, systemImage: "translate")
+                        }
+                        .disabled(translation == .working)
+                        .accessibilityIdentifier("translateSentence")
+                    }
+
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(Paper.accent)
+                .frame(minHeight: footerHeight)
+                .padding(.horizontal, 24)
                 .background(Paper.surface)
             }
             .contentShape(Rectangle())
@@ -136,6 +138,17 @@ struct PaginatedReadingView: View {
                 await prepare(chapter.sentences[prefetchRange(for: range, pages: pages, pageIndex: pageIndex)])
             }
         }
+    }
+
+    private func footerLabel(_ title: String, systemImage: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            Text(title).fixedSize()
+            Image(systemName: systemImage)
+        }
+        .font(.subheadline.weight(.semibold))
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityLabel(title)
     }
 
     private func translationSlot(_ panel: TranslationPanel) -> some View {
