@@ -4,6 +4,8 @@ import SwiftUI
 
 struct LibraryView: View {
     let books: [LibraryBook]
+    let studyProgress: DailyStudyProgress
+    let currentStreak: Int?
     let coverURL: (LibraryBook) -> URL?
     let open: (LibraryBook) -> Void
     let showInfo: (LibraryBook) -> Void
@@ -15,6 +17,7 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 header
+                studyCard
                 if let current = books.first {
                     continueReading(current)
                     if books.count > 1 {
@@ -31,6 +34,30 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity)
         }
         .accessibilityIdentifier("library")
+    }
+
+    private var studyCard: some View {
+        Button(action: showStats) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("Current streak", systemImage: "flame")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 8)
+                    Text(currentStreak.map(dayCount) ?? "—")
+                        .font(.system(.title3, design: .serif).monospacedDigit())
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Paper.secondary)
+                        .accessibilityHidden(true)
+                }
+                DailyStudyGoalView(progress: studyProgress, title: "Today’s study goal")
+            }
+            .padding(16)
+            .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("libraryStudyProgress")
     }
 
     private var header: some View {

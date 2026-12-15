@@ -532,12 +532,15 @@ extension ReaderTests {
         _ = try await store.enableActiveStudy(on: midnight - 120)
         try await store.setStudyGoal(.two, on: midnight - 120)
         try await store.transferLingQStreak(days: 997, lastGoalWasToday: false, on: midnight + 1)
-        try await store.recordActiveStudy(DateInterval(start: midnight - 60, duration: 180))
+        let liveProgress = try await store.recordActiveStudy(DateInterval(start: midnight - 60, duration: 180),
+                                                            today: midnight + 150)
         let today = try await store.statistics(for: .day, containing: midnight, today: midnight + 150)
         let yesterday = try await store.statistics(for: .day, containing: midnight - 60, today: midnight + 150)
         XCTAssertEqual(today.totals.activeSeconds, 120)
         XCTAssertEqual(yesterday.totals.activeSeconds, 60)
         XCTAssertEqual(today.currentStreak, 998)
         XCTAssertTrue(today.todayKeepsStreak)
+        XCTAssertEqual(liveProgress, today.dailyProgress)
+        XCTAssertEqual(liveProgress, DailyStudyProgress(goal: .two, activeSeconds: 120))
     }
 }

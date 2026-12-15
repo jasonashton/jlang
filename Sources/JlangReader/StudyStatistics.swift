@@ -61,6 +61,10 @@ public struct StudyStatistics: Sendable {
     public let todayActiveSeconds: TimeInterval
     public let todayKeepsStreak: Bool
 
+    public var dailyProgress: DailyStudyProgress {
+        DailyStudyProgress(goal: goal, activeSeconds: todayActiveSeconds)
+    }
+
     init(
         daily: [Int: StudyTotals], knownWords: Int, learningWords: Int,
         period: StudyPeriod, containing date: Date, today: Date, calendar: Calendar,

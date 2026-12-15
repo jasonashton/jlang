@@ -134,9 +134,7 @@ struct StatsView: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 6) {
-                statRow("Today’s study goal", "\(studyTime(stats.todayActiveSeconds)) of \(stats.goal.rawValue) min")
-                ProgressView(value: min(stats.todayActiveSeconds, stats.goal.seconds), total: stats.goal.seconds)
-                    .accessibilityLabel("Daily study goal progress")
+                DailyStudyGoalView(progress: stats.dailyProgress, title: "Today’s study goal")
                 if stats.todayKeepsStreak {
                     Label("Today counts toward your streak", systemImage: "checkmark.circle")
                         .font(.footnote)
@@ -149,10 +147,6 @@ struct StatsView: View {
         }
         .padding(16)
         .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    private func dayCount(_ count: Int) -> String {
-        "\(count.formatted()) \(count == 1 ? "day" : "days")"
     }
 
     private func activity(_ stats: StudyStatistics) -> some View {
@@ -271,4 +265,59 @@ struct StatsView: View {
             }
         }
     }
+}
+
+struct ReadingStudyProgress: View {
+    let model: ReaderModel
+
+    var body: some View {
+        DailyStudyGoalView(progress: model.studyProgress, title: "Today", compact: true)
+            .accessibilityIdentifier("readerStudyProgress")
+    }
+}
+
+struct DailyStudyGoalView: View {
+    let progress: DailyStudyProgress
+    let title: String
+    var compact = false
+
+    private var time: String {
+        let seconds = Int(progress.activeSeconds)
+        return "\(seconds / 60):\(String(format: "%02d", seconds % 60)) / \(progress.goal.rawValue) min"
+    }
+
+    var body: some View {
+        Group {
+            if compact {
+                HStack(spacing: 10) {
+                    Text(title)
+                    meter
+                    Text(time).monospacedDigit()
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(title)
+                        Spacer(minLength: 8)
+                        Text(time).monospacedDigit()
+                    }
+                    meter
+                }
+            }
+        }
+        .font(compact ? .caption : .subheadline)
+        .foregroundStyle(Paper.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Today’s study goal")
+        .accessibilityValue(time)
+    }
+
+    private var meter: some View {
+        ProgressView(value: min(progress.activeSeconds, progress.goal.seconds), total: progress.goal.seconds)
+            .tint(Paper.accent)
+    }
+}
+
+func dayCount(_ count: Int) -> String {
+    "\(count.formatted()) \(count == 1 ? "day" : "days")"
 }

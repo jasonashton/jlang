@@ -11,6 +11,16 @@ public enum StudyGoal: Int, CaseIterable, Codable, Sendable {
     public var seconds: TimeInterval { TimeInterval(rawValue * 60) }
 }
 
+public struct DailyStudyProgress: Equatable, Sendable {
+    public let goal: StudyGoal
+    public let activeSeconds: TimeInterval
+
+    public init(goal: StudyGoal = .five, activeSeconds: TimeInterval = 0) {
+        self.goal = goal
+        self.activeSeconds = activeSeconds
+    }
+}
+
 public struct StudyClock {
     private struct Sample {
         let date: Date

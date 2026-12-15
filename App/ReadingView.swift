@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ReadingView: View {
     let session: ReadingSession
+    let studyProgress: ReadingStudyProgress
     let isBusy: Bool
     let showLibrary: () -> Void
     let showInfo: () -> Void
@@ -216,6 +217,8 @@ struct ReadingView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("readingMode")
+
+            studyProgress
         }
         .padding(.horizontal, 22)
         .padding(.bottom, 13)

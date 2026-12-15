@@ -334,9 +334,16 @@ public actor LibraryStore {
         try saveActiveStudy(history)
     }
 
-    public func recordActiveStudy(_ interval: DateInterval) throws {
+    public func todayStudyProgress(on date: Date = .now) throws -> DailyStudyProgress {
+        let history = try loadActiveStudy()
+        return DailyStudyProgress(goal: history?.goal ?? .five,
+                                  activeSeconds: history?.days[calendar.studyDay(for: date)]?.seconds ?? 0)
+    }
+
+    @discardableResult
+    public func recordActiveStudy(_ interval: DateInterval, today: Date = .now) throws -> DailyStudyProgress {
         guard interval.duration > 0, interval.duration <= 300,
-              var history = try loadActiveStudy() else { return }
+              var history = try loadActiveStudy() else { return try todayStudyProgress(on: today) }
         var start = interval.start
         while start < interval.end, let day = calendar.dateInterval(of: .day, for: start) {
             let end = min(day.end, interval.end)
@@ -344,6 +351,7 @@ public actor LibraryStore {
             start = end
         }
         try saveActiveStudy(history)
+        return try todayStudyProgress(on: today)
     }
 
     public func statistics(
