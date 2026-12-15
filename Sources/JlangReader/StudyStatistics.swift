@@ -21,6 +21,25 @@ public enum StudyPeriod: String, CaseIterable, Sendable {
     }
 }
 
+public struct ReadingPace: Codable, Sendable, Equatable {
+    public private(set) var words: Int
+    public private(set) var seconds: TimeInterval
+
+    public init(words: Int = 0, seconds: TimeInterval = 0) {
+        self.words = words
+        self.seconds = seconds
+    }
+
+    public var wordsPerMinute: Double? {
+        seconds > 0 ? Double(words) * 60 / seconds : nil
+    }
+
+    public mutating func add(_ other: Self) {
+        words += other.words
+        seconds += other.seconds
+    }
+}
+
 public struct StudyTotals: Sendable, Equatable {
     public internal(set) var wordsRead = 0
     public internal(set) var sentencesRead = 0
@@ -28,6 +47,7 @@ public struct StudyTotals: Sendable, Equatable {
     public internal(set) var wordsLearned = 0
     public internal(set) var newKnownWords = 0
     public internal(set) var activeSeconds: TimeInterval = 0
+    public internal(set) var readingPace = ReadingPace()
 
     var hasReadingOrVocabulary: Bool { wordsRead > 0 || wordsAdded > 0 || wordsLearned > 0 || newKnownWords > 0 }
     var isActive: Bool { activeSeconds > 0 || hasReadingOrVocabulary }
@@ -39,6 +59,7 @@ public struct StudyTotals: Sendable, Equatable {
         wordsLearned += other.wordsLearned
         newKnownWords += other.newKnownWords
         activeSeconds += other.activeSeconds
+        readingPace.add(other.readingPace)
     }
 }
 

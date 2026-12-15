@@ -44,6 +44,7 @@ public actor LibraryStore {
     private struct ReadingActivity: Codable {
         var words = 0
         var sentences = 0
+        var pace: ReadingPace?
     }
 
     private struct BookFrequency {
@@ -160,19 +161,23 @@ public actor LibraryStore {
     }
 
     public func move(
-        to position: ReadingPosition, passing sentences: Range<Int>? = nil, on date: Date = .now
+        to position: ReadingPosition, passing sentences: Range<Int>? = nil,
+        readingSeconds: TimeInterval? = nil, on date: Date = .now
     ) throws -> ReadingSession {
-        try updatePosition(to: position, passing: sentences, on: date, finishing: false)
+        try updatePosition(to: position, passing: sentences, readingSeconds: readingSeconds, on: date, finishing: false)
     }
 
-    public func finish(passing sentences: Range<Int>, on date: Date = .now) throws -> ReadingSession {
+    public func finish(
+        passing sentences: Range<Int>, readingSeconds: TimeInterval? = nil, on date: Date = .now
+    ) throws -> ReadingSession {
         guard let session, let last = session.book.chapters.last else { throw CocoaError(.fileReadCorruptFile) }
         let position = ReadingPosition(chapter: session.book.chapters.count - 1, sentence: last.sentences.count - 1)
-        return try updatePosition(to: position, passing: sentences, on: date, finishing: true)
+        return try updatePosition(to: position, passing: sentences, readingSeconds: readingSeconds, on: date, finishing: true)
     }
 
     private func updatePosition(
-        to position: ReadingPosition, passing sentences: Range<Int>?, on date: Date, finishing: Bool
+        to position: ReadingPosition, passing sentences: Range<Int>?, readingSeconds: TimeInterval?,
+        on date: Date, finishing: Bool
     ) throws -> ReadingSession {
         var next = try loadCatalog()
         guard var opened = session, opened.book.contains(position),
@@ -195,7 +200,8 @@ public actor LibraryStore {
             } else {
                 guard position == opened.book.position(after: last) else { throw CocoaError(.fileReadCorruptFile) }
             }
-            recordReading(chapter.sentences[sentences], studyDay: try studyDay(for: date), in: &next)
+            recordReading(chapter.sentences[sentences], readingSeconds: readingSeconds,
+                          studyDay: try studyDay(for: date), in: &next)
         }
         opened.entry.position = position
         opened.entry.sentenceNumber = ordinal
@@ -205,15 +211,24 @@ public actor LibraryStore {
         return opened
     }
 
-    private func recordReading(_ passage: ArraySlice<String>, studyDay day: Int, in catalog: inout Catalog) {
+    private func recordReading(
+        _ passage: ArraySlice<String>, readingSeconds: TimeInterval?, studyDay day: Int, in catalog: inout Catalog
+    ) {
         var encounters = catalog.wordEncounters ?? [:]
         var words = 0
         for text in passage {
             words += WordForms.count(in: text, into: &encounters)
         }
         var activity = catalog.readingActivity ?? [:]
-        activity[day, default: ReadingActivity()].words += words
-        activity[day, default: ReadingActivity()].sentences += passage.count
+        var entry = activity[day, default: ReadingActivity()]
+        entry.words += words
+        entry.sentences += passage.count
+        if words > 0, let readingSeconds, (1...300).contains(readingSeconds) {
+            var pace = entry.pace ?? ReadingPace()
+            pace.add(ReadingPace(words: words, seconds: readingSeconds))
+            entry.pace = pace
+        }
+        activity[day] = entry
         catalog.wordEncounters = encounters
         catalog.readingActivity = activity
     }
@@ -742,7 +757,9 @@ public actor LibraryStore {
         let catalog = try loadCatalog()
         let activeStudy = try loadActiveStudy()
         let reading = catalog.readingActivity ?? [:]
-        var daily = reading.mapValues { StudyTotals(wordsRead: $0.words, sentencesRead: $0.sentences) }
+        var daily = reading.mapValues {
+            StudyTotals(wordsRead: $0.words, sentencesRead: $0.sentences, readingPace: $0.pace ?? ReadingPace())
+        }
         for (day, activity) in activeStudy?.days ?? [:] {
             daily[day, default: StudyTotals()].activeSeconds = activity.seconds
         }

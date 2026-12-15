@@ -157,9 +157,16 @@ struct StatsView: View {
                 .font(.system(.title3, design: .serif))
                 .accessibilityAddTraits(.isHeader)
             ForEach(Metric.allCases, id: \.self) { item in
-                statRow(item.rawValue, item.count(in: stats.totals))
+                if let count = item.count(in: stats.totals) {
+                    statRow(item.rawValue, count)
+                }
             }
             statRow("Sentences read", stats.totals.sentencesRead)
+            if let speed = stats.totals.readingPace.wordsPerMinute {
+                statRow("Reading speed", "\(speed.formatted(.number.precision(.fractionLength(0)))) wpm")
+            } else {
+                statRow("Reading speed", "No timed reading")
+            }
             statRow("Active study time", studyTime(stats.totals.activeSeconds))
             statRow("Active days", stats.activeDays)
             if stats.activeDays == 0 {
@@ -215,25 +222,41 @@ struct StatsView: View {
                 .pickerStyle(.menu)
                 .labelsHidden()
             }
-            Chart(buckets.keys.sorted(), id: \.self) { day in
-                let count = buckets[day, default: []].reduce(0) { $0 + metric.count(in: $1.totals) }
-                BarMark(x: .value("Date", day, unit: unit), y: .value(metric.rawValue, count), width: .fixed(16))
-                    .foregroundStyle(Paper.accent)
-            }
-            .chartXScale(domain: chartRange(unit: unit, first: first))
-            .chartXAxis {
-                AxisMarks(values: .stride(by: unit, count: axisStride)) {
-                    AxisGridLine()
-                    if period == .week {
-                        AxisValueLabel(format: .dateTime.weekday(.narrow))
-                    } else if period == .year {
-                        AxisValueLabel(format: .dateTime.month(.abbreviated))
+            if metric == .readingSpeed, stats.totals.readingPace.wordsPerMinute == nil {
+                Text("No timed reading in this period.")
+                    .font(.footnote)
+                    .foregroundStyle(Paper.secondary)
+            } else {
+                Chart(buckets.keys.sorted(), id: \.self) { day in
+                    let days = buckets[day, default: []]
+                    if metric == .readingSpeed {
+                        let pace = days.reduce(into: ReadingPace()) { $0.add($1.totals.readingPace) }
+                        if let speed = pace.wordsPerMinute {
+                            LineMark(x: .value("Date", day, unit: unit), y: .value("Words per minute", speed))
+                                .foregroundStyle(Paper.accent)
+                                .symbol(.circle)
+                        }
                     } else {
-                        AxisValueLabel(format: .dateTime.year())
+                        let count = days.compactMap { metric.count(in: $0.totals) }.reduce(0, +)
+                        BarMark(x: .value("Date", day, unit: unit), y: .value(metric.rawValue, count), width: .fixed(16))
+                            .foregroundStyle(Paper.accent)
                     }
                 }
+                .chartXScale(domain: chartRange(unit: unit, first: first))
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: unit, count: axisStride)) {
+                        AxisGridLine()
+                        if period == .week {
+                            AxisValueLabel(format: .dateTime.weekday(.narrow))
+                        } else if period == .year {
+                            AxisValueLabel(format: .dateTime.month(.abbreviated))
+                        } else {
+                            AxisValueLabel(format: .dateTime.year())
+                        }
+                    }
+                }
+                .frame(height: 142)
             }
-            .frame(height: 142)
         }
     }
 
@@ -257,13 +280,15 @@ struct StatsView: View {
         case wordsAdded = "Words added"
         case wordsLearned = "Words learned"
         case newKnownWords = "New known words"
+        case readingSpeed = "Reading speed (wpm)"
 
-        func count(in totals: StudyTotals) -> Int {
+        func count(in totals: StudyTotals) -> Int? {
             switch self {
             case .wordsRead: totals.wordsRead
             case .wordsAdded: totals.wordsAdded
             case .wordsLearned: totals.wordsLearned
             case .newKnownWords: totals.newKnownWords
+            case .readingSpeed: nil
             }
         }
     }

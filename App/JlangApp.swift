@@ -42,6 +42,8 @@ final class ReaderModel {
     private(set) var latestStudyDate = Calendar.autoupdatingCurrent.startOfDay(for: .now)
     var studyGoal: StudyGoal { studyProgress.goal }
     @ObservationIgnored private var studyClock = StudyClock()
+    @ObservationIgnored private var readingClock = StudyClock()
+    @ObservationIgnored private var readingIdleLimit: TimeInterval?
     private var chapterPlayback: ChapterPlayback?
 
     var chapterAudioState: ChapterAudioState {
@@ -125,6 +127,8 @@ final class ReaderModel {
 
     func move(to position: ReadingPosition, passing sentences: Range<Int>?) async {
         guard !isBusy, position != session?.entry.position else { return }
+        let readingSeconds = sentences.flatMap { _ in completedReadingTime() }
+        defer { beginReadingMeasurement(idleLimit: readingIdleLimit) }
         if let chapterPlayback {
             if position.chapter == chapterPlayback.chapter {
                 speech.stop(.readingChapter, reportsCancellation: false)
@@ -132,7 +136,9 @@ final class ReaderModel {
                 stopChapterListening()
             }
         }
-        await update { session = try await store.move(to: position, passing: sentences) }
+        await update {
+            session = try await store.move(to: position, passing: sentences, readingSeconds: readingSeconds)
+        }
         if let chapterPlayback, !chapterPlayback.isPaused {
             if session?.entry.position == position {
                 playChapterSentence()
@@ -143,8 +149,11 @@ final class ReaderModel {
     }
 
     func finish(passing sentences: Range<Int>) async {
+        guard !isBusy else { return }
+        let readingSeconds = completedReadingTime()
+        defer { beginReadingMeasurement(idleLimit: readingIdleLimit) }
         stopChapterListening()
-        await update { session = try await store.finish(passing: sentences) }
+        await update { session = try await store.finish(passing: sentences, readingSeconds: readingSeconds) }
     }
 
     func close() async {
@@ -350,6 +359,16 @@ final class ReaderModel {
         studyClock.begin(idleLimit: idleLimit, date: .now, uptime: ProcessInfo.processInfo.systemUptime)
     }
 
+    func beginReadingMeasurement(idleLimit: TimeInterval?) {
+        readingIdleLimit = idleLimit
+        readingClock.begin(idleLimit: idleLimit, date: .now, uptime: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func completedReadingTime() -> TimeInterval? {
+        guard chapterAudioState == .idle, speech.playing != .sentence else { return nil }
+        return readingClock.interact(date: .now, uptime: ProcessInfo.processInfo.systemUptime)?.duration
+    }
+
     func studyInteraction() {
         guard let interval = studyClock.interact(date: .now, uptime: ProcessInfo.processInfo.systemUptime) else { return }
         recordStudy(interval)
@@ -427,6 +446,12 @@ private struct ReaderRoot: View {
         guard model.isReady, scenePhase == .active, !showsImport, !showsWolneLektury, !showsStats, !showsSettings, !showsContents,
               infoBook == nil, model.errorMessage == nil, let session = model.session else { return nil }
         return StudyContext(bookID: session.entry.id, mode: readingMode)
+    }
+
+    private var readingTimingContext: StudyContext? {
+        guard let context = studyContext, context.mode != .chapter,
+              model.chapterAudioState == .idle, model.speech.playing != .sentence else { return nil }
+        return context
     }
 
     private var studyDisplayIsLibrary: Bool? {
@@ -549,6 +574,9 @@ private struct ReaderRoot: View {
             model.beginStudy(idleLimit: context.map { $0.mode == .page ? 300 : 60 })
             if context?.mode != .sentence { model.stopChapterListening() }
             if context == nil { model.speech.stop() }
+        }
+        .onChange(of: readingTimingContext, initial: true) { _, context in
+            model.beginReadingMeasurement(idleLimit: context.map { $0.mode == .page ? 300 : 60 })
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

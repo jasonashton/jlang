@@ -440,20 +440,22 @@ extension ReaderTests {
         _ = try await store.importBook(from: source)
 
         let target = ReadingPosition(sentence: 2)
-        _ = try await store.move(to: target, passing: 0..<2, on: day)
-        _ = try await store.move(to: target, passing: 0..<2, on: day)
+        _ = try await store.move(to: target, passing: 0..<2, readingSeconds: 10, on: day)
+        _ = try await store.move(to: target, passing: 0..<2, readingSeconds: 10, on: day)
         _ = try await store.move(to: ReadingPosition(sentence: 1), on: day)
         _ = try await store.move(to: target, passing: 1..<2, on: day)
         _ = try await store.move(to: ReadingPosition(chapter: 1), on: day)
-        _ = try await store.finish(passing: 0..<2, on: day)
+        _ = try await store.finish(passing: 0..<2, readingSeconds: 20, on: day)
 
         let reopened = LibraryStore(directory: library, calendar: calendar)
         let resumed = try await reopened.resume()
         XCTAssertEqual(resumed?.entry.finishedAt, day)
-        _ = try await reopened.finish(passing: 0..<2, on: day)
+        _ = try await reopened.finish(passing: 0..<2, readingSeconds: 20, on: day)
         let stats = try await reopened.statistics(for: .day, containing: day, today: day)
         XCTAssertEqual(stats.totals.wordsRead, 10)
         XCTAssertEqual(stats.totals.sentencesRead, 5)
+        XCTAssertEqual(stats.totals.readingPace, ReadingPace(words: 7, seconds: 30))
+        XCTAssertEqual(stats.totals.readingPace.wordsPerMinute, 14)
         XCTAssertEqual(stats.currentStreak, 1)
     }
 
