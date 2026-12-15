@@ -16,6 +16,7 @@ struct PaginatedReadingView: View {
     let move: (ReadingPosition, Range<Int>?) -> Void
     let finish: (Range<Int>) -> Void
     let openWord: (ReaderWord) -> Void
+    let studyInteraction: () -> Void
     let prepare: (ArraySlice<String>) async -> Void
 
     @ScaledMetric(relativeTo: .footnote) private var footerHeight = 42
@@ -80,7 +81,10 @@ struct PaginatedReadingView: View {
 
                 VStack(spacing: 0) {
                     if let toggleTranslation {
-                        Button(action: toggleTranslation) {
+                        Button {
+                            studyInteraction()
+                            toggleTranslation()
+                        } label: {
                             Text(translation.buttonTitle)
                                 .font(.subheadline.weight(.semibold))
                                 .frame(minHeight: 44)
@@ -172,13 +176,19 @@ struct PaginatedReadingView: View {
         if forward {
             let last = ReadingPosition(chapter: position.chapter, sentence: range.upperBound - 1)
             target = book.position(after: last)
-            if target == nil, !isFinished { finish(range) }
+            if target == nil, !isFinished {
+                studyInteraction()
+                finish(range)
+            }
         } else if let pages, let pageIndex, pageIndex > 0 {
             target = ReadingPosition(chapter: position.chapter, sentence: pages[pageIndex - 1].lowerBound)
         } else {
             target = book.position(before: ReadingPosition(chapter: position.chapter, sentence: range.lowerBound))
         }
-        if let target { move(target, forward ? range : nil) }
+        if let target {
+            studyInteraction()
+            move(target, forward ? range : nil)
+        }
     }
 
     private func paginate(metric: PageMetric) -> [Range<Int>] {

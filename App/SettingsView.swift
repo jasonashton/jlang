@@ -1,4 +1,5 @@
 import SwiftUI
+import JlangReader
 
 enum AppAppearance: String, CaseIterable {
     case system = "System"
@@ -133,6 +134,22 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("appAppearance")
+                }
+                .listRowBackground(Paper.surface)
+
+                Section {
+                    Picker("Daily study goal", selection: Binding(
+                        get: { model.studyGoal }, set: { goal in Task { await model.setStudyGoal(goal) } }
+                    )) {
+                        ForEach(StudyGoal.allCases, id: \.self) { goal in
+                            Text("\(goal.rawValue) minutes").tag(goal)
+                        }
+                    }
+                    .accessibilityIdentifier("dailyStudyGoal")
+                } header: {
+                    Text("Streak")
+                } footer: {
+                    Text("Confirmed reading time counts toward your daily goal. Days you’ve already earned keep their streak credit.")
                 }
                 .listRowBackground(Paper.surface)
 

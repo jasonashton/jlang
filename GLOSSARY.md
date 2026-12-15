@@ -82,8 +82,16 @@ Word forms the learner marks Known for the first time, either directly or after 
 
 **Active day**
 
-A local calendar day on which the learner reads words or makes new vocabulary progress.
+A local calendar day on which the learner records study time, reads words, or makes new vocabulary progress.
+
+**Active study time**
+
+Time spent in the foreground reader between interactions close enough together to confirm continued study.
+
+**Daily study goal**
+
+The amount of active study time the learner aims to complete to earn streak credit for the day.
 
 **Current streak**
 
-Consecutive active days through today or yesterday.
+Consecutive days with earned streak credit through today or yesterday.

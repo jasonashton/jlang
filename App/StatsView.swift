@@ -133,6 +133,17 @@ struct StatsView: View {
                 Spacer(minLength: 0)
             }
             Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                statRow("Today’s study goal", "\(studyTime(stats.todayActiveSeconds)) of \(stats.goal.rawValue) min")
+                ProgressView(value: min(stats.todayActiveSeconds, stats.goal.seconds), total: stats.goal.seconds)
+                    .accessibilityLabel("Daily study goal progress")
+                if stats.todayKeepsStreak {
+                    Label("Today counts toward your streak", systemImage: "checkmark.circle")
+                        .font(.footnote)
+                        .foregroundStyle(Paper.accent)
+                }
+            }
+            Divider()
             statRow("Known words", stats.knownWords)
             statRow("Currently learning", stats.learningWords)
         }
@@ -153,6 +164,7 @@ struct StatsView: View {
                 statRow(item.rawValue, item.count(in: stats.totals))
             }
             statRow("Sentences read", stats.totals.sentencesRead)
+            statRow("Active study time", studyTime(stats.totals.activeSeconds))
             statRow("Active days", stats.activeDays)
             if stats.activeDays == 0 {
                 Text("No recorded activity in this period.")
@@ -163,10 +175,21 @@ struct StatsView: View {
     }
 
     private func statRow(_ label: String, _ count: Int) -> some View {
+        statRow(label, count.formatted())
+    }
+
+    private func studyTime(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds)
+        let minutes = total / 60
+        let remainder = total % 60
+        return minutes == 0 ? "\(remainder) sec" : "\(minutes.formatted()) min \(remainder) sec"
+    }
+
+    private func statRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
             Spacer(minLength: 12)
-            Text(count, format: .number)
+            Text(value)
                 .fontWeight(.semibold)
                 .monospacedDigit()
         }

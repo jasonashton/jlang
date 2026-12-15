@@ -11,8 +11,9 @@ struct ReadingView: View {
     let finish: (Range<Int>) -> Void
     let loadVocabulary: (Set<String>) async throws -> [String: ReadingVocabulary]
     let saveWordCard: (WordCard, String) async throws -> WordCard
+    let studyInteraction: () -> Void
+    @Binding var showsContents: Bool
     @AppStorage("readingMode") private var mode = ReaderMode.sentence
-    @State private var showsContents = false
     @State private var contentsQuery = ""
     @State private var contentsMatches: [ReadingPosition] = []
     @State private var selectedWord: ReaderWord?
@@ -52,6 +53,7 @@ struct ReadingView: View {
                         move: move,
                         finish: finish,
                         openWord: openWord,
+                        studyInteraction: studyInteraction,
                         prepare: prepare
                     )
                     .id(mode)
@@ -109,6 +111,7 @@ struct ReadingView: View {
     private func openWord(_ word: ReaderWord) {
         guard !isHolding,
               selectedWord?.textViewID != word.textViewID || selectedWord?.range != word.range else { return }
+        studyInteraction()
         lookupError = nil
         selectedWord = word
     }
@@ -119,7 +122,10 @@ struct ReadingView: View {
     }
 
     private func setHold(_ active: Bool) {
-        if active { dismissWord() }
+        if active {
+            studyInteraction()
+            dismissWord()
+        }
         isHolding = active
     }
 
@@ -140,6 +146,7 @@ struct ReadingView: View {
     }
 
     private func save(_ card: WordCard, for word: String) async throws {
+        studyInteraction()
         let saved = try await saveWordCard(card, word)
         vocabulary[WordForms.key(for: word)]?.card = saved
     }
@@ -247,6 +254,11 @@ struct ReadingView: View {
                 .frame(maxWidth: .infinity)
             }
             .accessibilityIdentifier("chapterReading")
+            .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { gesture in
+                if abs(gesture.translation.height) > abs(gesture.translation.width) {
+                    studyInteraction()
+                }
+            })
             .task(id: position) {
                 scroll.scrollTo(chapter.paragraph(containing: position.sentence), anchor: .top)
             }
@@ -256,17 +268,20 @@ struct ReadingView: View {
     private var chapterNavigation: some View {
         HStack {
             Button("Previous chapter") {
+                studyInteraction()
                 move(ReadingPosition(chapter: position.chapter - 1), nil)
             }
             .disabled(isBusy || position.chapter == 0)
             Spacer()
             if position.chapter + 1 < session.book.chapters.count {
                 Button("Next chapter") {
+                    studyInteraction()
                     move(ReadingPosition(chapter: position.chapter + 1), position.sentence..<chapter.sentences.count)
                 }
                 .disabled(isBusy)
             } else if session.entry.finishedAt == nil {
                 Button("Finish book") {
+                    studyInteraction()
                     finish(position.sentence..<chapter.sentences.count)
                 }
                 .disabled(isBusy)

@@ -27,8 +27,10 @@ public struct StudyTotals: Sendable, Equatable {
     public internal(set) var wordsAdded = 0
     public internal(set) var wordsLearned = 0
     public internal(set) var newKnownWords = 0
+    public internal(set) var activeSeconds: TimeInterval = 0
 
-    var isActive: Bool { wordsRead > 0 || wordsAdded > 0 || wordsLearned > 0 || newKnownWords > 0 }
+    var hasReadingOrVocabulary: Bool { wordsRead > 0 || wordsAdded > 0 || wordsLearned > 0 || newKnownWords > 0 }
+    var isActive: Bool { activeSeconds > 0 || hasReadingOrVocabulary }
 
     mutating func add(_ other: Self) {
         wordsRead += other.wordsRead
@@ -36,6 +38,7 @@ public struct StudyTotals: Sendable, Equatable {
         wordsAdded += other.wordsAdded
         wordsLearned += other.wordsLearned
         newKnownWords += other.newKnownWords
+        activeSeconds += other.activeSeconds
     }
 }
 
@@ -54,15 +57,22 @@ public struct StudyStatistics: Sendable {
     public let longestStreak: Int
     public let knownWords: Int
     public let learningWords: Int
+    public let goal: StudyGoal
+    public let todayActiveSeconds: TimeInterval
+    public let todayKeepsStreak: Bool
 
     init(
         daily: [Int: StudyTotals], knownWords: Int, learningWords: Int,
-        period: StudyPeriod, containing date: Date, today: Date, calendar: Calendar, lingQStreak: LingQStreak?
+        period: StudyPeriod, containing date: Date, today: Date, calendar: Calendar,
+        lingQStreak: LingQStreak?, activeStudy: ActiveStudyHistory?
     ) {
         self.knownWords = knownWords
         self.learningWords = learningWords
         let interval = period.calendarComponent.flatMap { calendar.dateInterval(of: $0, for: date) }
         let today = calendar.startOfDay(for: today)
+        let todayKey = calendar.studyDay(for: today)
+        goal = activeStudy?.goal ?? .five
+        todayActiveSeconds = activeStudy?.days[todayKey]?.seconds ?? 0
         var spans: [ClosedRange<Date>] = []
         if let lingQStreak, LingQImport.validStreak(lingQStreak.days),
            let last = calendar.date(forStudyDay: lingQStreak.lastStudyDay), last <= today,
@@ -74,7 +84,8 @@ public struct StudyStatistics: Sendable {
         var days: [Day] = []
         for (key, activity) in daily.sorted(by: { $0.key < $1.key }) {
             guard let day = calendar.date(forStudyDay: key), day <= today else { continue }
-            if activity.isActive { spans.append(day...day) }
+            let legacyCredit = activity.hasReadingOrVocabulary && (activeStudy?.preservesCredit(for: key) ?? true)
+            if legacyCredit || activeStudy?.days[key]?.goalMet == true { spans.append(day...day) }
             if let interval, !(day >= interval.start && day < interval.end) { continue }
             total.add(activity)
             if activity.isActive { activeDays += 1 }
@@ -92,6 +103,7 @@ public struct StudyStatistics: Sendable {
         let lengths = streaks.map { 1 + (calendar.dateComponents([.day], from: $0.lowerBound, to: $0.upperBound).day ?? 0) }
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
         let lastActivity = streaks.last?.upperBound
+        todayKeepsStreak = lastActivity == today
         currentStreak = lastActivity == today || lastActivity == yesterday ? (lengths.last ?? 0) : 0
         longestStreak = lengths.max() ?? 0
         self.days = days

@@ -473,3 +473,71 @@ extension ReaderTests {
         XCTAssertEqual(ended.activeDays, 1)
     }
 }
+
+extension ReaderTests {
+    func testStudyClockCreditsOnlyConfirmedTimeWithinTheCurrentReadingMode() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        var clock = StudyClock()
+        clock.begin(idleLimit: 60, date: start, uptime: 100)
+        XCTAssertNil(clock.interact(date: start, uptime: 100))
+        XCTAssertEqual(clock.interact(date: start + 40, uptime: 140)?.duration, 40)
+        XCTAssertNil(clock.interact(date: start + 101, uptime: 201))
+        XCTAssertEqual(clock.interact(date: start + 111, uptime: 211)?.duration, 10)
+        clock.begin(idleLimit: nil, date: start + 112, uptime: 212)
+        XCTAssertNil(clock.interact(date: start + 124, uptime: 224))
+        clock.begin(idleLimit: 300, date: start + 125, uptime: 225)
+        XCTAssertEqual(clock.interact(date: start + 425, uptime: 525)?.duration, 300)
+        XCTAssertNil(clock.interact(date: start + 440, uptime: 530))
+    }
+
+    func testActiveStudyGoalPreservesExistingStreakAndAppliesChangesOnlyGoingForward() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calendar = studyCalendar
+        let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 9, hour: 12)))
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: today))
+        let tomorrow = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: today))
+        let store = LibraryStore(directory: directory, calendar: calendar)
+        _ = try await store.saveWordCard(WordCard(status: .learning), for: "wczoraj", on: yesterday)
+        _ = try await store.saveWordCard(WordCard(status: .learning), for: "dzisiaj", on: today)
+        let defaultGoal = try await store.enableActiveStudy(on: today)
+        XCTAssertEqual(defaultGoal, .five)
+        let existing = try await store.statistics(for: .day, containing: today, today: today)
+        XCTAssertEqual(existing.currentStreak, 2)
+        XCTAssertTrue(existing.todayKeepsStreak)
+        XCTAssertEqual(existing.todayActiveSeconds, 0)
+
+        _ = try await store.saveWordCard(WordCard(status: .learned), for: "jutro", on: tomorrow)
+        try await store.recordActiveStudy(DateInterval(start: tomorrow, duration: 150))
+        let pending = try await store.statistics(for: .day, containing: tomorrow, today: tomorrow)
+        XCTAssertEqual(pending.currentStreak, 2)
+        XCTAssertFalse(pending.todayKeepsStreak)
+        XCTAssertEqual(pending.totals.newKnownWords, 1)
+        XCTAssertEqual(pending.todayActiveSeconds, 150)
+        try await store.setStudyGoal(.two, on: tomorrow)
+        try await store.setStudyGoal(.sixty, on: tomorrow)
+        let reopened = LibraryStore(directory: directory, calendar: calendar)
+        let earned = try await reopened.statistics(for: .day, containing: tomorrow, today: tomorrow)
+        XCTAssertEqual(earned.goal, .sixty)
+        XCTAssertEqual(earned.currentStreak, 3)
+        XCTAssertTrue(earned.todayKeepsStreak)
+    }
+
+    func testStudyTimeSplitsAtLocalMidnightAndExtendsImportedStreak() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calendar = studyCalendar
+        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9)))
+        let store = LibraryStore(directory: directory, calendar: calendar)
+        _ = try await store.enableActiveStudy(on: midnight - 120)
+        try await store.setStudyGoal(.two, on: midnight - 120)
+        try await store.transferLingQStreak(days: 997, lastGoalWasToday: false, on: midnight + 1)
+        try await store.recordActiveStudy(DateInterval(start: midnight - 60, duration: 180))
+        let today = try await store.statistics(for: .day, containing: midnight, today: midnight + 150)
+        let yesterday = try await store.statistics(for: .day, containing: midnight - 60, today: midnight + 150)
+        XCTAssertEqual(today.totals.activeSeconds, 120)
+        XCTAssertEqual(yesterday.totals.activeSeconds, 60)
+        XCTAssertEqual(today.currentStreak, 998)
+        XCTAssertTrue(today.todayKeepsStreak)
+    }
+}

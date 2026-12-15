@@ -48,6 +48,7 @@ public actor LibraryStore {
     private var catalog: Catalog?
     private var session: ReadingSession?
     private var cards: [String: StoredWordCard]?
+    private var activeStudy: ActiveStudyHistory?
 
     public init(directory: URL, calendar: Calendar = .autoupdatingCurrent) {
         self.directory = directory
@@ -313,12 +314,48 @@ public actor LibraryStore {
         try save(next)
     }
 
+    public func enableActiveStudy(on date: Date = .now) throws -> StudyGoal {
+        if let history = try loadActiveStudy() { return history.goal }
+        let today = calendar.studyDay(for: date)
+        let catalog = try loadCatalog()
+        let hadReading = (catalog.readingActivity?[today]?.words ?? 0) > 0
+        let hadVocabulary = try loadWordCards().contains { spelling, record in
+            let milestones = record.milestones
+            return !spelling.contains(" ") && (milestones.added == today || milestones.learned == today || milestones.known == today)
+        }
+        let history = ActiveStudyHistory(firstDay: today, firstDayWasAlreadyEarned: hadReading || hadVocabulary)
+        try saveActiveStudy(history)
+        return history.goal
+    }
+
+    public func setStudyGoal(_ goal: StudyGoal, on date: Date = .now) throws {
+        guard var history = try loadActiveStudy() else { return }
+        history.setGoal(goal, today: calendar.studyDay(for: date))
+        try saveActiveStudy(history)
+    }
+
+    public func recordActiveStudy(_ interval: DateInterval) throws {
+        guard interval.duration > 0, interval.duration <= 300,
+              var history = try loadActiveStudy() else { return }
+        var start = interval.start
+        while start < interval.end, let day = calendar.dateInterval(of: .day, for: start) {
+            let end = min(day.end, interval.end)
+            history.add(seconds: end.timeIntervalSince(start), on: calendar.studyDay(for: start))
+            start = end
+        }
+        try saveActiveStudy(history)
+    }
+
     public func statistics(
         for period: StudyPeriod, containing date: Date, today: Date = .now
     ) throws -> StudyStatistics {
         let catalog = try loadCatalog()
+        let activeStudy = try loadActiveStudy()
         let reading = catalog.readingActivity ?? [:]
         var daily = reading.mapValues { StudyTotals(wordsRead: $0.words, sentencesRead: $0.sentences) }
+        for (day, activity) in activeStudy?.days ?? [:] {
+            daily[day, default: StudyTotals()].activeSeconds = activity.seconds
+        }
         var known = 0
         var learning = 0
         for (spelling, record) in try loadWordCards() where !spelling.contains(" ") {
@@ -330,7 +367,26 @@ public actor LibraryStore {
         }
         return StudyStatistics(daily: daily, knownWords: known, learningWords: learning,
                                period: period, containing: date, today: today, calendar: calendar,
-                               lingQStreak: catalog.lingQStreak)
+                               lingQStreak: catalog.lingQStreak, activeStudy: activeStudy)
+    }
+
+    private var activeStudyURL: URL { directory.appendingPathComponent("active-study.json") }
+
+    private func loadActiveStudy() throws -> ActiveStudyHistory? {
+        if let activeStudy { return activeStudy }
+        do {
+            let history = try JSONDecoder().decode(ActiveStudyHistory.self, from: Data(contentsOf: activeStudyURL))
+            activeStudy = history
+            return history
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    private func saveActiveStudy(_ history: ActiveStudyHistory) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(history).write(to: activeStudyURL, options: .atomic)
+        activeStudy = history
     }
 
     private func readBook(for entry: inout LibraryBook) throws -> Book {

@@ -24,6 +24,8 @@ final class ReaderModel {
     private var metadataAttempts: Set<String> = []
     private(set) var metadataInProgress: Set<String> = []
     private(set) var vocabularyRevision = 0
+    private(set) var studyGoal = StudyGoal.five
+    @ObservationIgnored private var studyClock = StudyClock()
 
     init() {
         store = LibraryStore(directory: URL.applicationSupportDirectory.appending(path: "jlang", directoryHint: .isDirectory))
@@ -34,6 +36,7 @@ final class ReaderModel {
         do {
             books = try await store.books()
             session = try await store.resume()
+            studyGoal = try await store.enableActiveStudy()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -116,6 +119,27 @@ final class ReaderModel {
         try await store.statistics(for: period, containing: date)
     }
 
+    func setStudyGoal(_ goal: StudyGoal) async {
+        do {
+            try await store.setStudyGoal(goal)
+            studyGoal = goal
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func beginStudy(idleLimit: TimeInterval?) {
+        studyClock.begin(idleLimit: idleLimit, date: .now, uptime: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func studyInteraction() {
+        guard let interval = studyClock.interact(date: .now, uptime: ProcessInfo.processInfo.systemUptime) else { return }
+        Task {
+            do { try await store.recordActiveStudy(interval) }
+            catch { errorMessage = error.localizedDescription }
+        }
+    }
+
     func previewLingQ(_ source: LingQImport) async throws -> LingQImportSummary {
         try await store.previewLingQ(source)
     }
@@ -153,11 +177,25 @@ final class ReaderModel {
 
 private struct ReaderRoot: View {
     @Bindable var model: ReaderModel
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("appAppearance") private var appearance = AppAppearance.dark
+    @AppStorage("readingMode") private var readingMode = ReaderMode.sentence
     @State private var showsImport = false
     @State private var showsStats = false
     @State private var showsSettings = false
+    @State private var showsContents = false
     @State private var infoBook: LibraryBook?
+
+    private struct StudyContext: Equatable {
+        let bookID: String
+        let mode: ReaderMode
+    }
+
+    private var studyContext: StudyContext? {
+        guard model.isReady, scenePhase == .active, !showsImport, !showsStats, !showsSettings, !showsContents,
+              infoBook == nil, model.errorMessage == nil, let session = model.session else { return nil }
+        return StudyContext(bookID: session.entry.id, mode: readingMode)
+    }
 
     var body: some View {
         Group {
@@ -171,7 +209,9 @@ private struct ReaderRoot: View {
                     move: { position, sentences in Task { await model.move(to: position, passing: sentences) } },
                     finish: { sentences in Task { await model.finish(passing: sentences) } },
                     loadVocabulary: model.prepareVocabulary(for:),
-                    saveWordCard: model.saveWordCard(_:for:)
+                    saveWordCard: model.saveWordCard(_:for:),
+                    studyInteraction: model.studyInteraction,
+                    showsContents: $showsContents
                 )
                 .id(model.vocabularyRevision)
             } else if model.isReady {
@@ -218,6 +258,9 @@ private struct ReaderRoot: View {
             Text(model.errorMessage ?? "")
         }
         .task { await model.start() }
+        .onChange(of: studyContext, initial: true) { _, context in
+            model.beginStudy(idleLimit: context.map { $0.mode == .page ? 300 : 60 })
+        }
         .preferredColorScheme(appearance.colorScheme)
     }
 }
