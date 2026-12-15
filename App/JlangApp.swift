@@ -29,6 +29,7 @@ final class ReaderModel {
     var isBusy = false
     var errorMessage: String?
     private var metadataAttempts: Set<String> = []
+    private var wolneLekturyCatalog: WolneLekturyCatalog?
     private(set) var metadataInProgress: Set<String> = []
     private(set) var vocabularyRevision = 0
     private(set) var studyProgress = DailyStudyProgress()
@@ -67,7 +68,31 @@ final class ReaderModel {
     func importBook(_ url: URL) async throws {
         isBusy = true
         defer { isBusy = false }
-        session = try await store.importBook(from: url)
+        try await showImportedBook(from: url)
+    }
+
+    func loadWolneLekturyCatalog() async throws -> WolneLekturyCatalog {
+        if let wolneLekturyCatalog { return wolneLekturyCatalog }
+        let catalog = try await WolneLektury.catalog()
+        wolneLekturyCatalog = catalog
+        return catalog
+    }
+
+    func importWolneLekturyBook(_ book: WolneLekturyBook) async throws {
+        isBusy = true
+        defer { isBusy = false }
+        if let existing = books.first(where: { $0.wolneLekturyURL == book.url }) {
+            session = try await store.open(existing.id)
+            books = try await store.books()
+            return
+        }
+        let file = try await WolneLektury.downloadEPUB(for: book)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try await showImportedBook(from: file, wolneLekturyBook: book)
+    }
+
+    private func showImportedBook(from url: URL, wolneLekturyBook: WolneLekturyBook? = nil) async throws {
+        session = try await store.importBook(from: url, wolneLekturyBook: wolneLekturyBook)
         books = try await store.books()
         if let book = session?.entry { lookUpMetadataIfNeeded(for: book) }
     }
@@ -356,6 +381,7 @@ private struct ReaderRoot: View {
     @AppStorage("appAppearance") private var appearance = AppAppearance.dark
     @AppStorage("readingMode") private var readingMode = ReaderMode.sentence
     @State private var showsImport = false
+    @State private var showsWolneLektury = false
     @State private var showsStats = false
     @State private var showsVocabulary = false
     @State private var showsReview = false
@@ -370,7 +396,7 @@ private struct ReaderRoot: View {
     }
 
     private var studyContext: StudyContext? {
-        guard model.isReady, scenePhase == .active, !showsImport, !showsStats, !showsSettings, !showsContents,
+        guard model.isReady, scenePhase == .active, !showsImport, !showsWolneLektury, !showsStats, !showsSettings, !showsContents,
               infoBook == nil, model.errorMessage == nil, let session = model.session else { return nil }
         return StudyContext(bookID: session.entry.id, mode: readingMode)
     }
@@ -419,7 +445,8 @@ private struct ReaderRoot: View {
                     showVocabulary: { showsVocabulary = true },
                     showReview: { showsReview = true },
                     showSettings: { showsSettings = true },
-                    showImport: { showsImport = true }
+                    showImport: { showsImport = true },
+                    showWolneLektury: { showsWolneLektury = true }
                 )
             } else {
                 ProgressView()
@@ -430,6 +457,9 @@ private struct ReaderRoot: View {
         .foregroundStyle(Paper.ink)
         .tint(Paper.accent)
         .modifier(BookImporter(isPresented: $showsImport, importBook: model.importBook))
+        .sheet(isPresented: $showsWolneLektury) {
+            WolneLekturyView(model: model, close: { showsWolneLektury = false })
+        }
         .sheet(item: $infoBook) { book in
             BookInfoView(book: book, model: model)
         }

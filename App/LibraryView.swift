@@ -14,6 +14,7 @@ struct LibraryView: View {
     let showReview: () -> Void
     let showSettings: () -> Void
     let showImport: () -> Void
+    let showWolneLektury: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -47,6 +48,8 @@ struct LibraryView: View {
             Button("Settings", systemImage: "gearshape", action: showSettings)
                 .accessibilityIdentifier("openSettings")
             if !books.isEmpty {
+                Button("Browse Wolne Lektury", systemImage: "books.vertical", action: showWolneLektury)
+                    .accessibilityIdentifier("openWolneLektury")
                 Button("Import EPUB", systemImage: "plus", action: showImport)
                     .accessibilityIdentifier("openImport")
             }
@@ -71,15 +74,15 @@ struct LibraryView: View {
             Text("Start with a book")
                 .font(.system(.title2, design: .serif))
                 .accessibilityAddTraits(.isHeader)
-            Text("Choose a Polish EPUB from Files to read offline.")
-                .font(.subheadline)
-                .foregroundStyle(Paper.secondary)
-                .frame(maxWidth: 260)
-            Button("Import EPUB", systemImage: "plus", action: showImport)
+            Button("Browse Wolne Lektury", systemImage: "books.vertical", action: showWolneLektury)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .foregroundStyle(Paper.accentInk)
                 .padding(.top, 12)
+                .accessibilityIdentifier("openWolneLektury")
+            Button("Import EPUB from Files", systemImage: "plus", action: showImport)
+                .buttonStyle(.borderless)
+                .frame(minHeight: 44)
                 .accessibilityIdentifier("openImport")
         }
         .multilineTextAlignment(.center)

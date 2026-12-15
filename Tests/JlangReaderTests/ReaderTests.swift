@@ -65,6 +65,38 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(book.position(after: last), ReadingPosition(chapter: 1))
     }
 
+    func testCatalogImportRecognizesAnEPUBAlreadyImportedFromFiles() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = try writeBook(to: directory)
+        let library = directory.appendingPathComponent("library")
+        let store = LibraryStore(directory: library)
+        let original = try await store.importBook(from: source)
+        let position = ReadingPosition(chapter: 1)
+        _ = try await store.move(to: position, passing: nil)
+        let listing = try JSONDecoder().decode(WolneLekturyBook.self, from: Data("""
+            {
+                "slug": "podroz", "title": "Podróż", "author": "Autor", "genre": "opowiadanie",
+                "url": "https://wolnelektury.pl/katalog/lektura/podroz/",
+                "href": "https://wolnelektury.pl/api/books/podroz/",
+                "simple_thumb": "book/cover/podroz.jpg"
+            }
+            """.utf8))
+        XCTAssertEqual(listing.thumbnailURL?.absoluteString, "https://wolnelektury.pl/media/book/cover/podroz.jpg")
+
+        let imported = try await store.importBook(from: source, wolneLekturyBook: listing)
+        XCTAssertEqual(imported.entry.id, original.entry.id)
+        XCTAssertEqual(imported.entry.position, position)
+
+        let relaunched = LibraryStore(directory: library)
+        let books = try await relaunched.books()
+        XCTAssertEqual(books.count, 1)
+        XCTAssertEqual(books.first?.wolneLekturyURL, listing.url)
+        try FileManager.default.removeItem(at: source)
+        let reopened = try await relaunched.importBook(from: source, wolneLekturyBook: listing)
+        XCTAssertEqual(reopened.entry.position, position)
+    }
+
     func testReviewFindsAnExactExampleInAnImportedBook() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -22,6 +22,7 @@
 		FD100000000000000000000E /* PolishSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000E /* PolishSpeech.swift */; };
 		FD100000000000000000000F /* VocabularyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000F /* VocabularyView.swift */; };
 		FD1000000000000000000010 /* ElevenLabsPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000010 /* ElevenLabsPreview.swift */; };
+		FD1000000000000000000011 /* WolneLekturyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000011 /* WolneLekturyView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -41,6 +42,7 @@
 		FD200000000000000000000E /* PolishSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolishSpeech.swift; sourceTree = "<group>"; };
 		FD200000000000000000000F /* VocabularyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyView.swift; sourceTree = "<group>"; };
 		FD2000000000000000000010 /* ElevenLabsPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElevenLabsPreview.swift; sourceTree = "<group>"; };
+		FD2000000000000000000011 /* WolneLekturyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WolneLekturyView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -65,6 +67,7 @@
 				FD2000000000000000000001 /* JlangApp.swift */,
 				FD2000000000000000000002 /* LibraryView.swift */,
 				FD2000000000000000000003 /* ImportView.swift */,
+				FD2000000000000000000011 /* WolneLekturyView.swift */,
 				FD2000000000000000000004 /* ReadingView.swift */,
 				FD2000000000000000000009 /* ReadingInteractions.swift */,
 				FD2000000000000000000005 /* SentenceView.swift */,
@@ -143,6 +146,7 @@
 				FD1000000000000000000001 /* JlangApp.swift in Sources */,
 				FD1000000000000000000002 /* LibraryView.swift in Sources */,
 				FD1000000000000000000003 /* ImportView.swift in Sources */,
+				FD1000000000000000000011 /* WolneLekturyView.swift in Sources */,
 				FD1000000000000000000004 /* ReadingView.swift in Sources */,
 				FD1000000000000000000009 /* ReadingInteractions.swift in Sources */,
 				FD1000000000000000000005 /* SentenceView.swift in Sources */,

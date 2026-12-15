@@ -39,6 +39,10 @@ struct BookInfoView: View {
                         ProgressView()
                     }
 
+                    if let source = entry.wolneLekturyURL {
+                        Link("View on Wolne Lektury", destination: source)
+                            .font(.footnote)
+                    }
                     if let source = entry.metadataSource {
                         Link("Metadata from Open Library", destination: source)
                             .font(.footnote)

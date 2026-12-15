@@ -9,6 +9,7 @@ public struct LibraryBook: Codable, Equatable, Identifiable, Sendable {
     public let sentenceCount: Int
     public fileprivate(set) var hasCover: Bool
     public fileprivate(set) var metadataSource: URL?
+    public fileprivate(set) var wolneLekturyURL: URL?
     public let importedAt: Date
     public fileprivate(set) var lastOpenedAt: Date?
     public fileprivate(set) var position: ReadingPosition
@@ -80,28 +81,40 @@ public actor LibraryStore {
     }
 
     @discardableResult
-    public func importBook(from source: URL) throws -> ReadingSession {
+    public func importBook(from source: URL, wolneLekturyBook: WolneLekturyBook? = nil) throws -> ReadingSession {
+        var next = try loadCatalog()
+        let catalogURL = wolneLekturyBook?.url
+        let catalogAuthor = wolneLekturyBook.flatMap { $0.author.isEmpty ? nil : $0.author }
+        if let catalogURL, let index = next.entries.firstIndex(where: { $0.wolneLekturyURL == catalogURL }) {
+            return try openBook(at: index, in: next)
+        }
+
         let hasAccess = source.startAccessingSecurityScopedResource()
         defer { if hasAccess { source.stopAccessingSecurityScopedResource() } }
 
-        var next = try loadCatalog()
         let staging = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: staging) }
         let archivedBook = staging.appendingPathComponent("original.epub")
         try FileManager.default.copyItem(at: source, to: archivedBook)
         let id = try fingerprint(archivedBook)
-        if next.entries.contains(where: { $0.id == id }) {
-            return try open(id)
+        if let index = next.entries.firstIndex(where: { $0.id == id }) {
+            if let catalogURL {
+                next.entries[index].wolneLekturyURL = catalogURL
+                next.entries[index].author = next.entries[index].author ?? catalogAuthor
+            }
+            return try openBook(at: index, in: next)
         }
 
-        let imported = try EPUB.read(from: archivedBook, fallbackTitle: source.deletingPathExtension().lastPathComponent)
+        let fallbackTitle = wolneLekturyBook?.title ?? source.deletingPathExtension().lastPathComponent
+        let imported = try EPUB.read(from: archivedBook, fallbackTitle: fallbackTitle)
         let book = imported.book
         try JSONEncoder().encode(book).write(to: staging.appendingPathComponent("text.json"), options: .atomic)
         try imported.cover?.write(to: staging.appendingPathComponent("cover"), options: .atomic)
         let entry = LibraryBook(
-            id: id, title: book.title, author: book.author, sentenceCount: book.sentenceCount,
-            hasCover: imported.cover != nil, metadataSource: nil, importedAt: .now, lastOpenedAt: .now,
+            id: id, title: book.title, author: book.author ?? catalogAuthor, sentenceCount: book.sentenceCount,
+            hasCover: imported.cover != nil, metadataSource: nil, wolneLekturyURL: catalogURL,
+            importedAt: .now, lastOpenedAt: .now,
             position: ReadingPosition(), sentenceNumber: 1
         )
         next.entries.append(entry)
@@ -126,13 +139,18 @@ public actor LibraryStore {
     }
 
     public func open(_ id: String) throws -> ReadingSession {
-        var next = try loadCatalog()
+        let next = try loadCatalog()
         guard let index = next.entries.firstIndex(where: { $0.id == id }) else {
             throw CocoaError(.fileNoSuchFile)
         }
+        return try openBook(at: index, in: next)
+    }
+
+    private func openBook(at index: Int, in catalog: Catalog) throws -> ReadingSession {
+        var next = catalog
         let book = try readBook(for: &next.entries[index])
         next.entries[index].lastOpenedAt = .now
-        next.openBookID = id
+        next.openBookID = next.entries[index].id
         try save(next)
         let opened = ReadingSession(book: book, entry: next.entries[index])
         session = opened
