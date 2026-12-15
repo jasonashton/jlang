@@ -73,10 +73,7 @@ struct PaginatedReadingView: View {
                             } else {
                                 SentenceTextLayout(
                                     viewportHeight: viewportHeight,
-                                    reservedTranslationHeight: toggleTranslation == nil ? 0 : translationHeight,
-                                    originalSourceHeight: glosses.isEmpty ? nil : typography.textHeight(
-                                        for: chapter.sentences[range], paragraphs: Set(chapter.paragraphStarts), width: width
-                                    )
+                                    reservedTranslationHeight: toggleTranslation == nil ? 0 : translationHeight
                                 ) {
                                     source
                                     if toggleTranslation != nil {
@@ -255,7 +252,6 @@ struct PaginatedReadingView: View {
 private struct SentenceTextLayout: Layout {
     var viewportHeight: CGFloat
     var reservedTranslationHeight: CGFloat
-    var originalSourceHeight: CGFloat?
 
     private var spacing: CGFloat { reservedTranslationHeight > 0 ? 16 : 0 }
 
@@ -280,9 +276,8 @@ private struct SentenceTextLayout: Layout {
     }
 
     private func topInset(for sourceHeight: CGFloat) -> CGFloat {
-        // Center the original sentence so expanding glosses or translation text can't shift its start.
-        let height = originalSourceHeight ?? sourceHeight
-        return max(0, (viewportHeight - height - spacing - reservedTranslationHeight) / 2)
+        // Keep the sentence in place when revealing a full translation.
+        max(0, (viewportHeight - sourceHeight - spacing - reservedTranslationHeight) / 2)
     }
 
     private func translationOffset(after sourceHeight: CGFloat) -> CGFloat {
