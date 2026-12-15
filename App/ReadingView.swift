@@ -8,6 +8,7 @@ struct ReadingView: View {
     let toggleChapterListening: () -> Void
     let studyProgress: ReadingStudyProgress
     let readingPace: ReadingPace
+    let canPlayListeningSentence: Bool
     let isBusy: Bool
     let showLibrary: () -> Void
     let showInfo: () -> Void
@@ -26,11 +27,14 @@ struct ReadingView: View {
     @State private var lookupError: String?
     @State private var popupFrame: CGRect?
     @State private var isHolding = false
+    @State private var revealedPosition: ReadingPosition?
     @State private var readingWordIndex: ReadingWordIndex?
     private var preferences = ReaderPreferences()
 
     private var position: ReadingPosition { session.entry.position }
     private var chapter: Chapter { session.book.chapters[position.chapter] }
+    private var listeningPosition: ReadingPosition? { mode == .listen && canPlayListeningSentence ? position : nil }
+    private var isSentenceHidden: Bool { mode == .listen && revealedPosition != position }
 
     private var glosses: [String: ReadingVocabulary] {
         isHolding ? vocabulary : [:]
@@ -52,6 +56,10 @@ struct ReadingView: View {
                         toggleChapterListening: toggleChapterListening,
                         position: position,
                         showsPage: mode == .page,
+                        isListening: mode == .listen,
+                        isSentenceHidden: isSentenceHidden,
+                        isHolding: isHolding,
+                        revealSentence: revealSentence,
                         isBusy: isBusy,
                         isFinished: session.entry.finishedAt != nil,
                         typography: preferences.typography(for: mode),
@@ -103,10 +111,29 @@ struct ReadingView: View {
         }
         .onChange(of: position) { _, _ in
             speech.stop(.sentence)
+            revealedPosition = nil
+            isHolding = false
             dismissWord()
         }
-        .onChange(of: mode) { _, _ in dismissWord() }
+        .onChange(of: mode) { _, _ in
+            revealedPosition = nil
+            isHolding = false
+            dismissWord()
+        }
+        .onChange(of: listeningPosition, initial: true) { previous, listeningPosition in
+            if let previous { speech.stop(.listeningSentence(previous)) }
+            if let listeningPosition, isSentenceHidden {
+                let sentence = session.book.chapters[listeningPosition.chapter].sentences[listeningPosition.sentence]
+                speech.play(.listeningSentence(listeningPosition), text: sentence)
+            }
+        }
+        .onDisappear { speech.stop(.listeningSentence(position)) }
         .overlay { wordPopout }
+    }
+
+    private func revealSentence() {
+        studyInteraction()
+        revealedPosition = position
     }
 
     private var timeRemaining: some View {
@@ -167,7 +194,7 @@ struct ReadingView: View {
     }
 
     private func openWord(_ word: ReaderWord) {
-        guard !isHolding,
+        guard !isHolding, !isSentenceHidden,
               selectedWord?.textViewID != word.textViewID || selectedWord?.range != word.range else { return }
         studyInteraction()
         lookupError = nil
@@ -291,6 +318,7 @@ struct ReadingView: View {
     private func modeIcon(_ mode: ReaderMode) -> String {
         switch mode {
         case .sentence: "text.alignleft"
+        case .listen: "ear"
         case .page: "doc.text"
         case .chapter: "book"
         }

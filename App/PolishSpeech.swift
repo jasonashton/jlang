@@ -1,4 +1,5 @@
 import AVFoundation
+import JlangReader
 import SwiftUI
 
 enum ChapterAudioState {
@@ -48,6 +49,7 @@ enum PolishVoiceProvider: String, CaseIterable {
 final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
     enum Target: Equatable {
         case sentence
+        case listeningSentence(ReadingPosition)
         case readingChapter
         case word(UUID)
         case reviewWord

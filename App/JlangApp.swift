@@ -455,7 +455,7 @@ private struct ReaderRoot: View {
     }
 
     private var readingTimingContext: StudyContext? {
-        guard let context = studyContext, context.mode != .chapter,
+        guard let context = studyContext, context.mode == .sentence || context.mode == .page,
               model.chapterAudioState == .idle, model.speech.playing != .sentence else { return nil }
         return context
     }
@@ -486,6 +486,7 @@ private struct ReaderRoot: View {
                     toggleChapterListening: model.toggleChapterListening,
                     studyProgress: ReadingStudyProgress(model: model),
                     readingPace: model.readingPace,
+                    canPlayListeningSentence: studyContext != nil,
                     isBusy: model.isBusy,
                     showLibrary: { Task { await model.close() } },
                     showInfo: { infoBook = session.entry },

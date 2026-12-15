@@ -9,6 +9,10 @@ struct PaginatedReadingView: View {
     let toggleChapterListening: () -> Void
     let position: ReadingPosition
     let showsPage: Bool
+    let isListening: Bool
+    let isSentenceHidden: Bool
+    let isHolding: Bool
+    let revealSentence: () -> Void
     let isBusy: Bool
     let isFinished: Bool
     let typography: ReaderTypography
@@ -66,7 +70,22 @@ struct PaginatedReadingView: View {
                             selectedWord: selectedWord,
                             openWord: openWord
                         )
+                        .blur(radius: isSentenceHidden && !isHolding ? max(12, typography.size * 0.35) : 0)
+                        .accessibilityHidden(isSentenceHidden)
+                        .allowsHitTesting(!isSentenceHidden)
                         .accessibilityIdentifier(showsPage ? "currentPage" : "currentSentence")
+                        .overlay {
+                            if isSentenceHidden {
+                                Button(action: revealSentence) {
+                                    Rectangle().fill(.clear)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Reveal sentence")
+                                .accessibilityHint("Touch and hold to preview translations")
+                                .accessibilityIdentifier("revealSentence")
+                            }
+                        }
                         let viewportHeight = max(0, bodyGeometry.size.height - 32)
                         Group {
                             if showsPage {
@@ -74,10 +93,15 @@ struct PaginatedReadingView: View {
                             } else {
                                 SentenceTextLayout(
                                     viewportHeight: viewportHeight,
-                                    reservedTranslationHeight: toggleTranslation == nil ? 0 : translationHeight
+                                    reservedTranslationHeight: toggleTranslation != nil || isListening ? translationHeight : 0
                                 ) {
                                     source
-                                    if toggleTranslation != nil {
+                                    if isSentenceHidden {
+                                        Text("Tap to reveal · Hold to translate")
+                                            .font(.footnote)
+                                            .foregroundStyle(Paper.secondary)
+                                            .accessibilityHidden(true)
+                                    } else if toggleTranslation != nil {
                                         translationSlot(translation)
                                     }
                                 }
@@ -115,7 +139,7 @@ struct PaginatedReadingView: View {
                             }
                         }
 
-                    if !showsPage {
+                    if !showsPage && !isListening {
                         Button {
                             studyInteraction()
                             toggleChapterListening()
@@ -140,6 +164,16 @@ struct PaginatedReadingView: View {
                         )
                         .accessibilityIdentifier("speakSentence")
                     }
+                    if isListening {
+                        SpeechPlaybackButton(
+                            speech: speech,
+                            target: .listeningSentence(position),
+                            text: chapter.sentences[position.sentence],
+                            title: "Replay sentence",
+                            onInteraction: studyInteraction
+                        )
+                        .accessibilityIdentifier("replayListeningSentence")
+                    }
 
                     if let toggleTranslation {
                         Button {
@@ -148,7 +182,7 @@ struct PaginatedReadingView: View {
                         } label: {
                             footerLabel(translation.buttonTitle, systemImage: "translate")
                         }
-                        .disabled(translation == .working)
+                        .disabled(translation == .working || isSentenceHidden)
                         .accessibilityIdentifier("translateSentence")
                     }
 
