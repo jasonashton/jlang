@@ -145,7 +145,9 @@ struct StoredWordCard: Codable {
         var known: Int?
     }
 
-    private enum CodingKeys: String, CodingKey { case milestones, uneditedLingQImport, source, knownOrigin }
+    private enum CodingKeys: String, CodingKey {
+        case milestones, uneditedLingQImport, source, knownOrigin, lingQHasExplicitStatus
+    }
 
     // A zero day preserves an existing milestone whose date is unknown.
     private static let undated = 0
@@ -153,6 +155,7 @@ struct StoredWordCard: Codable {
     private(set) var card: WordCard
     private(set) var milestones = Milestones()
     private(set) var uneditedLingQImport = false
+    private var lingQHasExplicitStatus = false
     private(set) var knownOrigin: SavedVocabularyEntry.KnownOrigin?
     var source: VocabularySource?
 
@@ -171,6 +174,7 @@ struct StoredWordCard: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         milestones = try container.decodeIfPresent(Milestones.self, forKey: .milestones) ?? milestones
         uneditedLingQImport = try container.decodeIfPresent(Bool.self, forKey: .uneditedLingQImport) ?? false
+        lingQHasExplicitStatus = try container.decodeIfPresent(Bool.self, forKey: .lingQHasExplicitStatus) ?? false
         source = try container.decodeIfPresent(VocabularySource.self, forKey: .source)
         knownOrigin = try container.decodeIfPresent(SavedVocabularyEntry.KnownOrigin.self, forKey: .knownOrigin)
         if knownOrigin == nil, let day = milestones.known {
@@ -190,6 +194,7 @@ struct StoredWordCard: Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(milestones, forKey: .milestones)
         if uneditedLingQImport { try container.encode(true, forKey: .uneditedLingQImport) }
+        if lingQHasExplicitStatus { try container.encode(true, forKey: .lingQHasExplicitStatus) }
         try container.encodeIfPresent(source, forKey: .source)
         try container.encodeIfPresent(knownOrigin, forKey: .knownOrigin)
     }
@@ -206,28 +211,49 @@ struct StoredWordCard: Codable {
         }
         card = next
         uneditedLingQImport = false
+        lingQHasExplicitStatus = false
     }
 
-    init(lingQ card: WordCard) {
-        self.init(card: card)
+    init(lingQ entry: LingQImport.Entry) {
+        card = entry.card
         uneditedLingQImport = true
+        lingQHasExplicitStatus = entry.status.isExplicit
+        knownOrigin = entry.knownOrigin
+        if card.wasLearning == true { milestones.added = Self.undated }
+        if entry.known { milestones.known = Self.undated }
+        if knownOrigin == .learnedThroughStudy { milestones.learned = Self.undated }
     }
 
-    mutating func mergeLingQ(_ incoming: WordCard) -> Bool {
+    mutating func mergeLingQ(_ entry: LingQImport.Entry) -> Bool {
+        var imported = Self(lingQ: entry)
+        if uneditedLingQImport, entry.status.isExplicit {
+            if !card.meaning.isEmpty { imported.card.meaning = card.meaning }
+            imported.source = source
+            guard imported.card != card || imported.knownOrigin != knownOrigin || !lingQHasExplicitStatus else {
+                return false
+            }
+            self = imported
+            return true
+        }
+
         var merged = card
         let unmarked = card.status == .unencountered || card.status == .encountered
-        if unmarked || (uneditedLingQImport && incoming.status == .learned) {
-            merged.status = incoming.status
+        let acceptsStatus = unmarked || (uneditedLingQImport && !lingQHasExplicitStatus && entry.known)
+        if acceptsStatus {
+            merged.status = imported.card.status
+            if imported.card.wasLearning == true { merged.wasLearning = true }
         }
-        if merged.meaning.isEmpty { merged.meaning = incoming.meaning }
-        if (unmarked || uneditedLingQImport), incoming.wasLearning == true { merged.wasLearning = true }
+        if merged.meaning.isEmpty { merged.meaning = imported.card.meaning }
         guard merged != card else { return false }
 
-        let historical = StoredWordCard(card: merged).milestones
-        milestones.added = milestones.added ?? historical.added
-        milestones.learned = milestones.learned ?? historical.learned
-        if milestones.known == nil, historical.known != nil { knownOrigin = .unrecorded }
-        milestones.known = milestones.known ?? historical.known
+        if acceptsStatus {
+            milestones.added = milestones.added ?? imported.milestones.added
+            milestones.learned = milestones.learned ?? imported.milestones.learned
+            if milestones.known == nil {
+                milestones.known = imported.milestones.known
+                knownOrigin = imported.knownOrigin
+            }
+        }
         card = merged
         return true
     }

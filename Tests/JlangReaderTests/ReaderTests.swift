@@ -525,7 +525,7 @@ extension ReaderTests {
         try Data(#"[{"word":"PIES","language":"pl"},{"word":"ŻÓŁĆ","language":"pl"},{"word":"chien","language":"fr"}]"#.utf8)
             .write(to: known)
         let cards = directory.appendingPathComponent("cards.json")
-        try Data(#"{"count":2,"results":[{"pk":7,"term":"żółty","status":3,"hints":[{"locale":"en","text":"yellow"}]}]}"#.utf8)
+        try Data(#"{"count":2,"results":[{"pk":7,"term":"żółty","status":3,"extended_status":null,"hints":[{"locale":"en","text":"yellow"}]}]}"#.utf8)
             .write(to: cards)
         let source = try LingQImport.read(from: [csv, known, cards])
         XCTAssertTrue(source.hasPartialCards)
@@ -585,6 +585,51 @@ extension ReaderTests {
         let card = try await store.wordCard(for: "żaba")
         XCTAssertEqual(card.status, .learned)
         XCTAssertEqual(card.meaning, "frog")
+    }
+
+    func testLingQLevelsCorrectEarlierImportsAndRespectLocalEdits() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cards = directory.appendingPathComponent("cards.json")
+        let known = directory.appendingPathComponent("known.json")
+        let csv = directory.appendingPathComponent("filtered.csv")
+        try Data(#"""
+            [
+                {"term":"kot","status":0},
+                {"term":"pies","status":1,"extended_status":0},
+                {"term":"wilk","status":2,"extended_status":0},
+                {"term":"ryba","status":3,"extended_status":0},
+                {"term":"koń","status":3,"extended_status":3},
+                {"term":"ptak","status":3}
+            ]
+            """#.utf8).write(to: cards)
+        try Data(#"[{"word":"kot","language":"pl"},{"word":"ryba","language":"pl"},{"word":"koń","language":"pl"}]"#.utf8)
+            .write(to: known)
+        try Data("term,meaning1\nżaba,frog".utf8).write(to: csv)
+        let library = directory.appendingPathComponent("library")
+        let store = LibraryStore(directory: library)
+        _ = try await store.importLingQ(LingQImport.read(from: [known]))
+        _ = try await store.saveWordCard(WordCard(status: .ignored), for: "pies")
+        _ = try await store.importLingQ(LingQImport.read(from: [known, cards]))
+        _ = try await store.importLingQ(LingQImport.read(from: [csv], csvStatus: .learned))
+        let reopened = LibraryStore(directory: library)
+        let repeated = try await reopened.importLingQ(LingQImport.read(from: [known, cards]))
+        XCTAssertEqual(repeated.updated, 0)
+        let knownOnly = try await reopened.importLingQ(LingQImport.read(from: [known]))
+        XCTAssertEqual(knownOnly.updated, 0)
+        let entries = try await reopened.savedVocabulary()
+        let byForm = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+        XCTAssertEqual(byForm["kot"]?.card.status, .learning)
+        XCTAssertNil(byForm["kot"]?.knownOrigin)
+        XCTAssertEqual(byForm["pies"]?.card.status, .ignored)
+        XCTAssertEqual(byForm["wilk"]?.card.status, .learning)
+        XCTAssertEqual(byForm["ryba"]?.card.status, .learned)
+        XCTAssertEqual(byForm["ryba"]?.knownOrigin, .learnedThroughStudy)
+        XCTAssertEqual(byForm["koń"]?.card.status, .learned)
+        XCTAssertEqual(byForm["koń"]?.knownOrigin, .alreadyKnown)
+        XCTAssertNil(byForm["koń"]?.card.wasLearning)
+        XCTAssertEqual(byForm["ptak"]?.knownOrigin, .unrecorded)
+        XCTAssertEqual(byForm["żaba"]?.knownOrigin, .learnedThroughStudy)
     }
 
     func testLingQStreakContinuesWithoutAddingImportedActivityDays() async throws {

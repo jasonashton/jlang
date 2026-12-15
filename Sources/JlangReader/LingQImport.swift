@@ -1,25 +1,54 @@
 import Foundation
 
 public struct LingQImport: Sendable {
+    public enum CSVStatus: String, CaseIterable, Sendable {
+        case unspecified, learning, learned, known
+
+        fileprivate var status: Status {
+            switch self {
+            case .unspecified: .unspecifiedLearning
+            case .learning: .learning
+            case .learned: .learned
+            case .known: .known
+            }
+        }
+    }
+
+    // Specific card or filtered CSV statuses take precedence over aggregate exports.
+    enum Status: Int, Sendable {
+        case unspecifiedLearning, unspecifiedKnown, learning, learned, known
+
+        var isExplicit: Bool { rawValue >= Self.learning.rawValue }
+        var knownOrigin: SavedVocabularyEntry.KnownOrigin? {
+            switch self {
+            case .unspecifiedLearning, .learning: nil
+            case .unspecifiedKnown: .unrecorded
+            case .learned: .learnedThroughStudy
+            case .known: .alreadyKnown
+            }
+        }
+    }
+
     public struct Entry: Sendable, Identifiable {
         public let term: String
         public let meanings: [String]
-        public let known: Bool
-        public let savedForStudy: Bool
+        let status: Status
+        public var known: Bool { knownOrigin != nil }
+        public var knownOrigin: SavedVocabularyEntry.KnownOrigin? { status.knownOrigin }
 
         public var id: String { WordForms.key(for: term) }
         public var isPhrase: Bool { term.contains(" ") }
 
         var card: WordCard {
             var card = WordCard(meaning: meanings.joined(separator: "\n"), status: known ? .learned : .learning)
-            if savedForStudy { card.wasLearning = true }
+            if !known || status == .learned { card.wasLearning = true }
             return card
         }
 
         func merging(_ other: Self) -> Self {
             var seen = Set<String>()
             return Self(term: term, meanings: (meanings + other.meanings).filter { seen.insert($0).inserted },
-                        known: known || other.known, savedForStudy: savedForStudy || other.savedForStudy)
+                        status: status.rawValue >= other.status.rawValue ? status : other.status)
         }
     }
 
@@ -28,7 +57,7 @@ public struct LingQImport: Sendable {
     public let skippedRecords: Int
     public let hasPartialCards: Bool
 
-    public static func read(from urls: [URL]) throws -> Self {
+    public static func read(from urls: [URL], csvStatus: CSVStatus = .unspecified) throws -> Self {
         var entries: [String: Entry] = [:]
         var streakDays: Int?
         var skipped = 0
@@ -40,7 +69,7 @@ public struct LingQImport: Sendable {
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             let file: File
             do {
-                file = try File(data: Data(contentsOf: url), extension: url.pathExtension.lowercased())
+                file = try File(data: Data(contentsOf: url), extension: url.pathExtension.lowercased(), csvStatus: csvStatus)
             } catch {
                 throw ImportError.file(url.lastPathComponent, error.localizedDescription)
             }
@@ -89,11 +118,11 @@ public struct LingQImport: Sendable {
         var cardIDs: [Int] = []
         var cardTerms: [String] = []
 
-        init(data: Data, extension ext: String) throws {
+        init(data: Data, extension ext: String, csvStatus: CSVStatus) throws {
             if ext == "csv" || (ext == "txt" && String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
                 .hasPrefix("term,") == true) {
-                try readCSV(data)
+                try readCSV(data, status: csvStatus.status)
                 return
             }
 
@@ -109,7 +138,7 @@ public struct LingQImport: Sendable {
             } else if let words = try? decoder.decode([KnownWord].self, from: data) {
                 for word in words {
                     if word.language == "pl" {
-                        add(word.word, meanings: [], known: true, saved: false)
+                        add(word.word, meanings: [], status: .unspecifiedKnown)
                     } else {
                         skipped += 1
                     }
@@ -127,25 +156,24 @@ public struct LingQImport: Sendable {
                 cardTerms.append(WordForms.key(for: Self.normalized(card.term)))
                 let hints = card.hints ?? []
                 let meanings = hints.filter { $0.locale == "en" } + hints.filter { $0.locale != "en" }
-                // The cards API uses a zero-based status, so 3 covers both Learned and Known.
-                add(card.term, meanings: meanings.map(\.text), known: card.status == 3, saved: true)
+                add(card.term, meanings: meanings.map(\.text), status: card.importStatus)
             }
         }
 
-        private mutating func add(_ raw: String, meanings: [String], known: Bool, saved: Bool) {
+        private mutating func add(_ raw: String, meanings: [String], status: Status) {
             let term = Self.normalized(raw)
             guard !WordForms.ranges(in: term).isEmpty else { skipped += 1; return }
             let cleaned = meanings.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             var seen = Set<String>()
             entries.append(.init(term: term, meanings: cleaned.filter { !$0.isEmpty && seen.insert($0).inserted },
-                                 known: known, savedForStudy: saved))
+                                 status: status))
         }
 
         private static func normalized(_ text: String) -> String {
             text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
 
-        private mutating func readCSV(_ data: Data) throws {
+        private mutating func readCSV(_ data: Data, status: Status) throws {
             guard let csv = String(data: data, encoding: .utf8) else { throw ImportError.unsupported }
             let rows = try CSV.rows(csv)
             let names = rows.first?.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } ?? []
@@ -165,7 +193,7 @@ public struct LingQImport: Sendable {
                     return row[column].lowercased() == "en"
                 }
                 let ordered = english + available.filter { !english.contains($0) }
-                add(row[term], meanings: ordered.map { row[$0] }, known: false, saved: true)
+                add(row[term], meanings: ordered.map { row[$0] }, status: status)
             }
         }
     }
@@ -178,8 +206,31 @@ public struct LingQImport: Sendable {
 
         let pk: Int?
         let term: String
-        let status: Int?
         let hints: [Hint]?
+        let importStatus: Status
+
+        private enum CodingKeys: String, CodingKey {
+            case pk, term, status, hints
+            case extendedStatus = "extended_status"
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            pk = try values.decodeIfPresent(Int.self, forKey: .pk)
+            term = try values.decode(String.self, forKey: .term)
+            let status = try values.decodeIfPresent(Int.self, forKey: .status)
+            hints = try values.decodeIfPresent([Hint].self, forKey: .hints)
+            let extended = try values.decodeIfPresent(Int.self, forKey: .extendedStatus)
+            // The cards API uses zero-based levels. Its extra field distinguishes level 4 from the checkmark.
+            switch (status ?? -1, extended) {
+            case (0...2, _): importStatus = .learning
+            case (3, 3): importStatus = .known
+            case (3, 0), (3, 1): importStatus = .learned
+            case (3, nil) where values.contains(.extendedStatus): importStatus = .learned
+            case (3, _): importStatus = .unspecifiedKnown
+            default: importStatus = .unspecifiedLearning
+            }
+        }
     }
 
     private enum CSV {

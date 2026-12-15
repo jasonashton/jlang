@@ -335,14 +335,14 @@ public actor LibraryStore {
         var result = LingQImportSummary()
         for entry in source.entries {
             if var existing = next[entry.id] {
-                if existing.mergeLingQ(entry.card) {
+                if existing.mergeLingQ(entry) {
                     next[entry.id] = existing
                     result.updated += 1
                 } else {
                     result.unchanged += 1
                 }
             } else {
-                next[entry.id] = StoredWordCard(lingQ: entry.card)
+                next[entry.id] = StoredWordCard(lingQ: entry)
                 result.new += 1
             }
         }

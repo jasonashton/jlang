@@ -16,6 +16,7 @@ struct LingQImportView: View {
     @State private var streakCount = ""
     @State private var lastGoal: GoalDay?
     @State private var confirmsStreak = false
+    @State private var csvStatus = LingQImport.CSVStatus.unspecified
 
     private enum GoalDay: String, CaseIterable {
         case today = "Today"
@@ -25,6 +26,18 @@ struct LingQImportView: View {
     var body: some View {
         Form {
             Section {
+                Picker("CSV levels", selection: $csvStatus) {
+                    Text("Unspecified").tag(LingQImport.CSVStatus.unspecified)
+                    Text("1–3 · Learning").tag(LingQImport.CSVStatus.learning)
+                    Text("4 · Learned").tag(LingQImport.CSVStatus.learned)
+                    Text("Known (✓)").tag(LingQImport.CSVStatus.known)
+                }
+                .onChange(of: csvStatus) { _, _ in
+                    source = nil
+                    preview = nil
+                    fileNames = []
+                    importMessage = nil
+                }
                 Button {
                     showsFiles = true
                 } label: {
@@ -37,7 +50,7 @@ struct LingQImportView: View {
             } header: {
                 Text("Vocabulary")
             } footer: {
-                Text("Choose your saved vocabulary CSV, Polish Known Words JSON, or cards JSON from Files. You can select several files together.")
+                Text("For filtered CSV exports, choose the levels in that batch before selecting files. Cards JSON supplies the levels automatically. You can also select Known Words JSON.")
             }
             .listRowBackground(Paper.surface)
 
@@ -77,6 +90,8 @@ struct LingQImportView: View {
             Section("Get your export") {
                 Link("LingQ vocabulary export guide",
                      destination: URL(string: "https://forum.lingq.com/t/importing-exporting-vocabulary/2622111/1")!)
+                Link("Open Polish Cards JSON",
+                     destination: URL(string: "https://www.lingq.com/api/v2/pl/cards/")!)
                 Link("Open Polish Known Words JSON",
                      destination: URL(string: "https://www.lingq.com/api/languages/pl/known-words/")!)
                 Link("Open Polish study-stats JSON",
@@ -119,6 +134,10 @@ struct LingQImportView: View {
         Section("Vocabulary preview") {
             LabeledContent("Learning", value: source.entries.filter { !$0.known && !$0.isPhrase }.count.formatted())
             LabeledContent("Known", value: source.entries.filter { $0.known && !$0.isPhrase }.count.formatted())
+            let studied = source.entries.filter { $0.knownOrigin == .learnedThroughStudy && !$0.isPhrase }.count
+            if studied > 0 {
+                LabeledContent("Learned through study", value: studied.formatted())
+            }
             LabeledContent("Phrases", value: source.entries.filter(\.isPhrase).count.formatted())
             LabeledContent("New entries", value: preview.new.formatted())
             LabeledContent("Updated entries", value: preview.updated.formatted())
@@ -133,7 +152,7 @@ struct LingQImportView: View {
                         .lineLimit(2)
                 }
             }
-            Text("Existing jlang statuses and meanings take precedence. Vocabulary without a status starts as Learning.")
+            Text("Your jlang edits take precedence. Explicit levels can correct earlier LingQ imports.")
                 .font(.footnote)
                 .foregroundStyle(Paper.secondary)
 
@@ -180,7 +199,10 @@ struct LingQImportView: View {
         perform {
             let urls = try selection.get()
             guard !urls.isEmpty else { return }
-            let next = try await Task.detached(priority: .userInitiated) { try LingQImport.read(from: urls) }.value
+            let csvStatus = self.csvStatus
+            let next = try await Task.detached(priority: .userInitiated) {
+                try LingQImport.read(from: urls, csvStatus: csvStatus)
+            }.value
             let summary = try await model.previewLingQ(next)
             source = next
             preview = summary
