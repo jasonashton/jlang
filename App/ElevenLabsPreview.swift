@@ -187,7 +187,11 @@ private enum ElevenLabsSpeech {
     }
 
     private struct APIError: Decodable {
-        struct Detail: Decodable { let status: String }
+        struct Detail: Decodable {
+            let code: String?
+            let status: String?
+            let message: String?
+        }
         let detail: Detail
     }
 
@@ -216,17 +220,30 @@ private enum ElevenLabsSpeech {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw ElevenLabsPreviewError.invalidAudio }
         guard http.statusCode == 200 else {
-            let code = (try? JSONDecoder().decode(APIError.self, from: data))?.detail.status
-            switch code {
-            case "quota_exceeded", "insufficient_credits": throw ElevenLabsPreviewError.quota
-            case "voice_not_found", "paid_plan_required": throw ElevenLabsPreviewError.voiceUnavailable
-            default: throw ElevenLabsPreviewError.service(http.statusCode)
-            }
+            throw responseError(http.statusCode, data: data, apiKey: apiKey)
         }
         guard !data.isEmpty, http.mimeType?.hasPrefix("audio/") == true else {
             throw ElevenLabsPreviewError.invalidAudio
         }
         return data
+    }
+
+    static func responseError(_ status: Int, data: Data, apiKey: String) -> ElevenLabsPreviewError {
+        let detail = (try? JSONDecoder().decode(APIError.self, from: data))?.detail
+        switch detail?.code ?? detail?.status {
+        case "quota_exceeded", "insufficient_credits":
+            return .quota
+        case "invalid_voice_id", "voice_not_found", "voice_access_denied", "paid_plan_required":
+            return .voiceUnavailable
+        case "subscription_required", "feature_not_available", "model_access_denied":
+            return .planUnavailable
+        default:
+            guard status == 402 else { return .service(status) }
+            let message = detail?.message?
+                .replacingOccurrences(of: apiKey, with: "[redacted]")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return .paymentRequired(message.flatMap { $0.isEmpty ? nil : String($0.prefix(400)) })
+        }
     }
 }
 
@@ -274,7 +291,8 @@ private enum ElevenLabsKeychain {
 }
 
 private enum ElevenLabsPreviewError: LocalizedError {
-    case missingKey, invalidKey, keychain, invalidVoice, voiceUnavailable, quota, invalidAudio, service(Int)
+    case missingKey, invalidKey, keychain, invalidVoice, voiceUnavailable, planUnavailable
+    case quota, paymentRequired(String?), invalidAudio, service(Int)
 
     var errorDescription: String? {
         switch self {
@@ -283,7 +301,10 @@ private enum ElevenLabsPreviewError: LocalizedError {
         case .keychain: "jlang couldn’t access the API key in Keychain."
         case .invalidVoice: "Copy a voice ID from ElevenLabs My Voices and try again."
         case .voiceUnavailable: "This voice may be unavailable on your ElevenLabs plan. Try another voice from My Voices."
+        case .planUnavailable: "Your ElevenLabs plan doesn’t include this voice or model. Check voice access in My Voices."
         case .quota: "Your ElevenLabs account or API key has reached its credit limit."
+        case .paymentRequired(let detail):
+            detail ?? "ElevenLabs requires payment for this request. Check your remaining credits, API key limit, and voice access."
         case .invalidAudio: "ElevenLabs didn’t return playable audio."
         case .service(401), .service(403): "ElevenLabs denied this request. Check the key and its Text to Speech permission."
         case .service(429): "ElevenLabs is receiving too many requests. Try again in a moment."
