@@ -41,20 +41,27 @@ final class VocabularyReviewTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = LibraryStore(directory: folder)
         try await store.saveWordCard(WordCard(status: .learning), for: "długopis")
-        try await store.saveWordCard(WordCard(status: .learning), for: "zamek")
+        let example = VocabularySource(bookTitle: "Przykład", sentence: "Zamek stoi na wzgórzu.")
+        try await store.saveWordCard(WordCard(status: .learning), for: "zamek", source: example)
 
         let single = try await store.reviewCards(for: "długopis")
         XCTAssertEqual(single.map(\.meaning), ["ballpoint pen"])
 
         let senses = try await store.reviewCards(for: "zamek")
         XCTAssertTrue(senses.contains { $0.meaning == "lock" })
+        let ambiguous = try await store.ambiguousReviewWords(rankedWords: ["długopis", "zamek"], limit: 25)
+        XCTAssertEqual(ambiguous, ["zamek"])
+        let context = try await store.reviewExample(for: "ZAMEK")
+        XCTAssertEqual(context, example)
         let castle = try XCTUnwrap(senses.first { $0.meaning == "castle" })
-        let graded = try await store.gradeReview(castle, .recalled, id: UUID())
+        let graded = try await store.gradeReview(castle, .recalled, id: UUID(), newLimit: 5)
         let reopened = LibraryStore(directory: folder)
         let persisted = try await reopened.reviewCards(for: "zamek")
         XCTAssertEqual(persisted, [graded])
         let word = try await reopened.wordCard(for: "zamek")
         XCTAssertTrue(word.meaning.isEmpty)
+        let remaining = try await reopened.ambiguousReviewWords(rankedWords: ["zamek"], limit: 25)
+        XCTAssertTrue(remaining.isEmpty)
     }
 
     func testQueueUsesOneBudgetPerStudyDayAndServesDueCardsFirst() async throws {

@@ -323,30 +323,33 @@ public actor LibraryStore {
     }
 
     public func reviewDetails(for card: VocabularyReviewCard) async throws -> VocabularyReviewDetails {
-        let saved = try loadWordCards()[card.spelling]?.source
+        async let example = reviewExample(for: card.spelling)
+        let meanings = PolishDictionary.meanings(for: card.spelling).filter { meaning in
+            card.headword == nil || meaning.headword == card.headword
+        }
+        let exact = meanings.filter { $0.gloss.split(whereSeparator: \.isNewline).contains { $0 == card.meaning } }
+        let entry = exact.count == 1 ? exact.first : meanings.count == 1 ? meanings.first : nil
+        let form = entry.map { PolishDictionary.inflections(for: card.spelling, entry: $0) } ?? []
+        return try await VocabularyReviewDetails(headword: card.headword ?? entry?.headword,
+                                                 partOfSpeech: entry?.partOfSpeechLabel,
+                                                 inflections: form, example: example)
+    }
+
+    public func reviewExample(for word: String) async throws -> VocabularySource? {
+        let spelling = WordForms.key(for: word)
+        if let saved = try loadWordCards()[spelling]?.source { return saved }
+        guard !spelling.isEmpty else { return nil }
         let books = try self.books().map { ($0.title, bookDirectory($0.id).appendingPathComponent("text.json")) }
-        let worker = Task.detached(priority: .userInitiated) {
-            let meanings = PolishDictionary.meanings(for: card.spelling).filter { meaning in
-                card.headword == nil || meaning.headword == card.headword
-            }
-            let exact = meanings.filter { $0.gloss.split(whereSeparator: \.isNewline).contains { $0 == card.meaning } }
-            let entry = exact.count == 1 ? exact.first : meanings.count == 1 ? meanings.first : nil
-            let form = entry.map { PolishDictionary.inflections(for: card.spelling, entry: $0) } ?? []
-            var example = saved
-            if example == nil {
-                for (title, file) in books {
-                    try Task.checkCancellation()
-                    guard let data = try? Data(contentsOf: file),
-                          let book = try? JSONDecoder().decode(Book.self, from: data) else { continue }
-                    if let sentence = try Self.reviewSentence(in: book, spelling: card.spelling) {
-                        example = VocabularySource(bookTitle: title, sentence: sentence)
-                        break
-                    }
+        let worker = Task.detached(priority: .userInitiated) { () throws -> VocabularySource? in
+            for (title, file) in books {
+                try Task.checkCancellation()
+                guard let data = try? Data(contentsOf: file),
+                      let book = try? JSONDecoder().decode(Book.self, from: data) else { continue }
+                if let sentence = try Self.reviewSentence(in: book, spelling: spelling) {
+                    return VocabularySource(bookTitle: title, sentence: sentence)
                 }
             }
-            return VocabularyReviewDetails(headword: card.headword ?? entry?.headword,
-                                           partOfSpeech: entry?.partOfSpeechLabel,
-                                           inflections: form, example: example)
+            return nil
         }
         return try await withTaskCancellationHandler {
             try await worker.value
@@ -387,8 +390,21 @@ public actor LibraryStore {
         if let due = enrolled.first(where: { ($0.card.due ?? .distantFuture) <= date }) { return due }
         let history = try loadReviewHistory()
         guard try introducedReviews(in: history, on: date) < newLimit else { return nil }
+        return try newReviewCandidates(rankedWords: rankedWords, limit: 1, matching: 1...1).first
+    }
+
+    public func ambiguousReviewWords(rankedWords: [String], limit: Int) throws -> [String] {
+        try newReviewCandidates(rankedWords: rankedWords, limit: limit, matching: 2...Int.max).map(\.id)
+    }
+
+    private func newReviewCandidates(
+        rankedWords: [String], limit: Int, matching choiceCount: ClosedRange<Int>
+    ) throws -> [VocabularyReviewItem] {
+        guard limit > 0 else { return [] }
+        let history = try loadReviewHistory()
         let words = try loadWordCards()
         let candidates = rankedWords.filter { history.entries[$0] == nil && words[$0]?.card.status == .learning }
+        var results: [VocabularyReviewItem] = []
         for start in stride(from: 0, to: candidates.count, by: 32) {
             try Task.checkCancellation()
             let batch = candidates[start..<min(start + 32, candidates.count)]
@@ -396,12 +412,13 @@ public actor LibraryStore {
             for spelling in batch {
                 guard let word = words[spelling]?.card else { continue }
                 let choices = newReviewCards(for: spelling, vocabulary: word, meanings: meanings[spelling] ?? [])
-                if choices.count == 1 {
-                    return VocabularyReviewItem(card: choices[0], status: word.status)
+                if choiceCount.contains(choices.count), let first = choices.first {
+                    results.append(VocabularyReviewItem(card: first, status: word.status))
+                    if results.count == limit { return results }
                 }
             }
         }
-        return nil
+        return results
     }
 
     private func introducedReviews(in history: VocabularyReviewHistory, on date: Date) throws -> Int {

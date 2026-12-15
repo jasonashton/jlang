@@ -147,6 +147,14 @@ final class ReaderModel {
         try await store.reviewDetails(for: card)
     }
 
+    func reviewExample(for spelling: String) async throws -> VocabularySource? {
+        try await store.reviewExample(for: spelling)
+    }
+
+    func ambiguousReviewWords(rankedWords: [String], limit: Int) async throws -> [String] {
+        try await store.ambiguousReviewWords(rankedWords: rankedWords, limit: limit)
+    }
+
     func rankedNewReviewWords() async throws -> [String] {
         try await store.rankedNewReviewWords()
     }

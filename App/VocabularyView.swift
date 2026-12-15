@@ -456,6 +456,12 @@ struct ReviewQueueView: View {
                     Button("Start review", systemImage: "play.fill") { Task { await start() } }
                         .disabled(isStarting)
                         .accessibilityIdentifier("startReview")
+                    NavigationLink {
+                        ChooseReviewMeaningsView(model: model, newLimit: newLimit, rankedWords: reviewRanking)
+                    } label: {
+                        Label("Choose meanings", systemImage: "list.bullet.rectangle")
+                    }
+                    .accessibilityIdentifier("chooseReviewMeanings")
                     if isStarting {
                         ProgressView()
                     } else if sessionComplete {
@@ -549,14 +555,78 @@ struct ReviewQueueView: View {
             return due
         }
         if newLimit > 0 {
-            if rankedWords == nil { rankedWords = try await model.rankedNewReviewWords() }
-            if let item = try await model.nextReview(rankedWords: rankedWords ?? [], newLimit: newLimit) {
+            if let item = try await model.nextReview(rankedWords: reviewRanking(), newLimit: newLimit) {
                 sessionComplete = false
                 return item
             }
         }
         sessionComplete = true
         return nil
+    }
+
+    private func reviewRanking() async throws -> [String] {
+        if let rankedWords { return rankedWords }
+        let words = try await model.rankedNewReviewWords()
+        rankedWords = words
+        return words
+    }
+}
+
+private struct ChooseReviewMeaningsView: View {
+    let model: ReaderModel
+    let newLimit: Int
+    let rankedWords: () async throws -> [String]
+    @State private var words: [String]?
+    @State private var limit = 25
+    @State private var errorMessage: String?
+
+    var body: some View {
+        List {
+            if let words {
+                if words.isEmpty {
+                    ContentUnavailableView("No words need a meaning", systemImage: "checkmark.circle")
+                } else {
+                    ForEach(words.prefix(limit), id: \.self) { spelling in
+                        NavigationLink {
+                            WordReviewView(spelling: spelling, model: model, status: .learning, newLimit: newLimit,
+                                           markKnown: model.markReviewWordKnown)
+                        } label: {
+                            Text(spelling)
+                        }
+                        .listRowBackground(Paper.surface)
+                    }
+                    if words.count > limit {
+                        Button("Show more") { limit += 25 }
+                            .listRowBackground(Paper.surface)
+                    }
+                }
+            } else if let errorMessage {
+                Text(errorMessage).foregroundStyle(Paper.secondary)
+                Button("Try again") { Task { await reload() } }
+            } else {
+                ProgressView("Finding words with multiple meanings")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Paper.background)
+        .navigationTitle("Choose meanings")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: limit) { await reload() }
+    }
+
+    private func reload() async {
+        do {
+            let results = try await model.ambiguousReviewWords(rankedWords: rankedWords(), limit: limit + 1)
+            if !Task.isCancelled {
+                words = results
+                errorMessage = nil
+            }
+        } catch {
+            if !Task.isCancelled {
+                words = nil
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 }
 
@@ -580,9 +650,12 @@ private struct WordReviewView: View {
     @State private var isGraded = false
     @State private var errorMessage: String?
     @State private var details: VocabularyReviewDetails?
+    @State private var senseExample: VocabularySource?
+    @State private var isLookingForExample = false
     @State private var isVisible = false
     @State private var reviewClock: StudyClock?
 
+    private var choosingMeaning: Bool { card == nil && choices.count > 1 }
     private var activeReviewWord: String? {
         guard isVisible, scenePhase == .active, !isGraded, !isSaving, errorMessage == nil, let card,
               card.due.map({ $0 <= .now }) ?? true else { return nil }
@@ -696,6 +769,18 @@ private struct WordReviewView: View {
                     .listRowBackground(Paper.surface)
                 }
             } else if !choices.isEmpty {
+                if let senseExample {
+                    Section("Book example") {
+                        Text(senseExample.sentence).font(.system(.body, design: .serif))
+                        Text(senseExample.bookTitle).font(.caption).foregroundStyle(Paper.secondary)
+                        SpeechPlaybackButton(speech: model.speech, target: .reviewSentence, text: senseExample.sentence,
+                                             title: "Play sentence", showsTitle: true)
+                    }
+                    .listRowBackground(Paper.surface)
+                } else if isLookingForExample {
+                    ProgressView("Looking for a book example")
+                        .listRowBackground(Paper.surface)
+                }
                 Section("Choose a meaning for \(spelling)") {
                     ForEach(choices.indices, id: \.self) { index in
                         let choice = choices[index]
@@ -757,6 +842,17 @@ private struct WordReviewView: View {
             } catch {
                 if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
+        }
+        .task(id: choosingMeaning) {
+            guard choosingMeaning else { return }
+            isLookingForExample = true
+            do {
+                let example = try await model.reviewExample(for: spelling)
+                if !Task.isCancelled { senseExample = example }
+            } catch {
+                if !Task.isCancelled { errorMessage = error.localizedDescription }
+            }
+            if !Task.isCancelled { isLookingForExample = false }
         }
         .alert("Review", isPresented: Binding(
             get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
