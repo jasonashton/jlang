@@ -18,9 +18,12 @@ enum AppAppearance: String, CaseIterable {
 
 enum ReaderMode: String, CaseIterable {
     case sentence = "Sentence"
+    case listenAndRead = "Listen & Read"
     case listen = "Listen & Reveal"
     case page = "Page"
     case chapter = "Chapter"
+
+    var autoplaysSentence: Bool { self == .listenAndRead || self == .listen }
 }
 
 enum BookFont: String, CaseIterable {
@@ -82,7 +85,7 @@ struct ReaderPreferences: DynamicProperty {
 
     func textSize(for mode: ReaderMode) -> Binding<Int> {
         switch mode {
-        case .sentence, .listen: $sentenceSize
+        case .sentence, .listenAndRead, .listen: $sentenceSize
         case .page: $pageSize
         case .chapter: $chapterSize
         }
@@ -92,7 +95,7 @@ struct ReaderPreferences: DynamicProperty {
         let scale: CGFloat
         let spacing: CGFloat
         switch mode {
-        case .sentence, .listen:
+        case .sentence, .listenAndRead, .listen:
             scale = sentenceScale
             spacing = 7
         case .page:
@@ -299,7 +302,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .onAppear { previewMode = readingMode == .listen ? .sentence : readingMode }
+        .onAppear { previewMode = readingMode.autoplaysSentence ? .sentence : readingMode }
         .task { model.speech.refreshVoices() }
         .onChange(of: voiceIdentifier) { _, _ in model.speech.stop(.preview) }
         .onChange(of: voiceProvider) { _, _ in model.speech.stop() }

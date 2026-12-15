@@ -33,7 +33,17 @@ struct ReadingView: View {
 
     private var position: ReadingPosition { session.entry.position }
     private var chapter: Chapter { session.book.chapters[position.chapter] }
-    private var listeningPosition: ReadingPosition? { mode == .listen && canPlayListeningSentence ? position : nil }
+    private struct ListeningSentence: Equatable {
+        let mode: ReaderMode
+        let position: ReadingPosition
+
+        var target: PolishSpeech.Target { .listeningSentence(mode, position) }
+    }
+
+    private var listeningSentence: ListeningSentence? {
+        guard mode.autoplaysSentence, canPlayListeningSentence else { return nil }
+        return ListeningSentence(mode: mode, position: position)
+    }
     private var isSentenceHidden: Bool { mode == .listen && revealedPosition != position }
 
     private var glosses: [String: ReadingVocabulary] {
@@ -56,11 +66,11 @@ struct ReadingView: View {
                         toggleChapterListening: toggleChapterListening,
                         position: position,
                         showsPage: mode == .page,
-                        isListening: mode == .listen,
+                        listeningTarget: mode.autoplaysSentence ? .listeningSentence(mode, position) : nil,
                         isSentenceHidden: isSentenceHidden,
                         isHolding: isHolding,
                         revealSentence: revealSentence,
-                        listeningTouchSurface: mode == .listen ? ReadingTouchSurface(
+                        listeningTouchSurface: mode.autoplaysSentence ? ReadingTouchSurface(
                             popout: selectedWord == nil ? nil : popupFrame,
                             hold: setHold,
                             dismissWord: tapListeningText
@@ -85,7 +95,7 @@ struct ReadingView: View {
                 }
             }
             .background {
-                if mode != .listen {
+                if !mode.autoplaysSentence {
                     ReadingTouchSurface(popout: selectedWord == nil ? nil : popupFrame, hold: setHold, dismissWord: dismissWord)
                         .allowsHitTesting(false)
                 }
@@ -127,14 +137,14 @@ struct ReadingView: View {
             isHolding = false
             dismissWord()
         }
-        .onChange(of: listeningPosition, initial: true) { previous, listeningPosition in
-            if let previous { speech.stop(.listeningSentence(previous)) }
-            if let listeningPosition, isSentenceHidden {
-                let sentence = session.book.chapters[listeningPosition.chapter].sentences[listeningPosition.sentence]
-                speech.play(.listeningSentence(listeningPosition), text: sentence)
+        .onChange(of: listeningSentence, initial: true) { previous, current in
+            if let previous { speech.stop(previous.target) }
+            if let current, current.mode == .listenAndRead || isSentenceHidden {
+                let sentence = session.book.chapters[current.position.chapter].sentences[current.position.sentence]
+                speech.play(current.target, text: sentence)
             }
         }
-        .onDisappear { speech.stop(.listeningSentence(position)) }
+        .onDisappear { speech.stop(.listeningSentence(mode, position)) }
         .overlay { wordPopout }
     }
 
@@ -334,6 +344,7 @@ struct ReadingView: View {
     private func modeIcon(_ mode: ReaderMode) -> String {
         switch mode {
         case .sentence: "text.alignleft"
+        case .listenAndRead: "speaker.wave.2"
         case .listen: "ear"
         case .page: "doc.text"
         case .chapter: "book"

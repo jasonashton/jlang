@@ -49,7 +49,7 @@ enum PolishVoiceProvider: String, CaseIterable {
 final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
     enum Target: Equatable {
         case sentence
-        case listeningSentence(ReadingPosition)
+        case listeningSentence(ReaderMode, ReadingPosition)
         case readingChapter
         case word(UUID)
         case reviewWord

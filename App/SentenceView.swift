@@ -9,7 +9,7 @@ struct PaginatedReadingView: View {
     let toggleChapterListening: () -> Void
     let position: ReadingPosition
     let showsPage: Bool
-    let isListening: Bool
+    let listeningTarget: PolishSpeech.Target?
     let isSentenceHidden: Bool
     let isHolding: Bool
     let revealSentence: () -> Void
@@ -82,7 +82,7 @@ struct PaginatedReadingView: View {
                             } else {
                                 SentenceTextLayout(
                                     viewportHeight: viewportHeight,
-                                    reservedTranslationHeight: toggleTranslation != nil || isListening ? translationHeight : 0
+                                    reservedTranslationHeight: toggleTranslation != nil || listeningTarget != nil ? translationHeight : 0
                                 ) {
                                     source
                                     if isSentenceHidden {
@@ -133,7 +133,7 @@ struct PaginatedReadingView: View {
                             }
                         }
 
-                    if !showsPage && !isListening {
+                    if !showsPage && listeningTarget == nil {
                         Button {
                             studyInteraction()
                             toggleChapterListening()
@@ -158,10 +158,10 @@ struct PaginatedReadingView: View {
                         )
                         .accessibilityIdentifier("speakSentence")
                     }
-                    if isListening {
+                    if let listeningTarget {
                         SpeechPlaybackButton(
                             speech: speech,
-                            target: .listeningSentence(position),
+                            target: listeningTarget,
                             text: chapter.sentences[position.sentence],
                             title: "Replay sentence",
                             onInteraction: studyInteraction
