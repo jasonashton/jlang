@@ -62,6 +62,10 @@ final class ReaderModel {
         await update { session = try await store.move(to: position, passing: sentences) }
     }
 
+    func finish(passing sentences: Range<Int>) async {
+        await update { session = try await store.finish(passing: sentences) }
+    }
+
     func close() async {
         await update {
             try await store.closeBook()
@@ -107,6 +111,10 @@ final class ReaderModel {
         try await store.saveWordCard(card, for: word)
     }
 
+    func statistics(for period: StudyPeriod, containing date: Date) async throws -> StudyStatistics {
+        try await store.statistics(for: period, containing: date)
+    }
+
     private func lookUpMetadataIfNeeded(for book: LibraryBook) {
         guard !book.hasCover || book.author == nil, metadataAttempts.insert(book.id).inserted else { return }
         Task { _ = try? await fetchMetadata(for: book) }
@@ -127,6 +135,7 @@ final class ReaderModel {
 private struct ReaderRoot: View {
     @Bindable var model: ReaderModel
     @State private var showsImport = false
+    @State private var showsStats = false
     @State private var infoBook: LibraryBook?
 
     var body: some View {
@@ -138,6 +147,7 @@ private struct ReaderRoot: View {
                     showLibrary: { Task { await model.close() } },
                     showInfo: { infoBook = session.entry },
                     move: { position, sentences in Task { await model.move(to: position, passing: sentences) } },
+                    finish: { sentences in Task { await model.finish(passing: sentences) } },
                     loadVocabulary: model.prepareVocabulary(for:),
                     saveWordCard: model.saveWordCard(_:for:)
                 )
@@ -147,6 +157,7 @@ private struct ReaderRoot: View {
                     coverURL: model.coverURL(for:),
                     open: { book in Task { await model.open(book) } },
                     showInfo: { infoBook = $0 },
+                    showStats: { showsStats = true },
                     showImport: { showsImport = true }
                 )
             } else {
@@ -166,6 +177,9 @@ private struct ReaderRoot: View {
         }
         .sheet(item: $infoBook) { book in
             BookInfoView(book: book, model: model)
+        }
+        .sheet(isPresented: $showsStats) {
+            StatsView(load: model.statistics(for:containing:))
         }
         .alert("jlang", isPresented: Binding(
             get: { model.errorMessage != nil },

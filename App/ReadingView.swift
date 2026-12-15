@@ -13,6 +13,7 @@ struct ReadingView: View {
     let showLibrary: () -> Void
     let showInfo: () -> Void
     let move: (ReadingPosition, Range<Int>?) -> Void
+    let finish: (Range<Int>) -> Void
     let loadVocabulary: (Set<String>) async throws -> [String: ReadingVocabulary]
     let saveWordCard: (WordCard, String) async throws -> WordCard
     @AppStorage("readingMode") private var mode: Mode = .sentence
@@ -45,10 +46,12 @@ struct ReadingView: View {
                         position: position,
                         showsPage: mode == .page,
                         isBusy: isBusy,
+                        isFinished: session.entry.finishedAt != nil,
                         wordMarks: wordMarks,
                         glosses: glosses,
                         selectedWord: selectedWord,
                         move: move,
+                        finish: finish,
                         openWord: openWord,
                         prepare: prepare
                     )
@@ -246,10 +249,17 @@ struct ReadingView: View {
             }
             .disabled(isBusy || position.chapter == 0)
             Spacer()
-            Button("Next chapter") {
-                move(ReadingPosition(chapter: position.chapter + 1), position.sentence..<chapter.sentences.count)
+            if position.chapter + 1 < session.book.chapters.count {
+                Button("Next chapter") {
+                    move(ReadingPosition(chapter: position.chapter + 1), position.sentence..<chapter.sentences.count)
+                }
+                .disabled(isBusy)
+            } else if session.entry.finishedAt == nil {
+                Button("Finish book") {
+                    finish(position.sentence..<chapter.sentences.count)
+                }
+                .disabled(isBusy)
             }
-            .disabled(isBusy || position.chapter + 1 == session.book.chapters.count)
         }
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 22)

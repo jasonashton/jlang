@@ -63,3 +63,27 @@ A recoverable copy of the learner’s jlang data kept apart from their phone.
 **Restore**
 
 Recovery of the learner’s jlang data from a **Backup** onto a replacement phone.
+
+**Words read**
+
+The word occurrences in passages the learner completes, including rereads.
+
+**Words added**
+
+Word forms saved for study for the first time by marking them Learning or saving a meaning.
+
+**Words learned**
+
+Word forms previously saved for study that the learner marks Known for the first time after saving them.
+
+**New known words**
+
+Word forms the learner marks Known for the first time, either directly or after studying them.
+
+**Active day**
+
+A local calendar day on which the learner reads words or makes new vocabulary progress.
+
+**Current streak**
+
+Consecutive active days through today or yesterday.

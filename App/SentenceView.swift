@@ -7,10 +7,12 @@ struct PaginatedReadingView: View {
     let position: ReadingPosition
     let showsPage: Bool
     let isBusy: Bool
+    let isFinished: Bool
     let wordMarks: [String: WordMark]
     let glosses: [String: String]
     let selectedWord: ReaderWord?
     let move: (ReadingPosition, Range<Int>?) -> Void
+    let finish: (Range<Int>) -> Void
     let openWord: (ReaderWord) -> Void
     let prepare: (ArraySlice<String>) async -> Void
 
@@ -38,7 +40,9 @@ struct PaginatedReadingView: View {
     ) -> some View {
         GeometryReader { geometry in
             let width = max(1, min(620, geometry.size.width - 48))
-            let textHeight = max(1, geometry.size.height - footerHeight - 32)
+            let lastChapter = position.chapter + 1 == book.chapters.count
+            let finishHeight: CGFloat = showsPage && lastChapter && !isFinished ? 44 : 0
+            let textHeight = max(1, geometry.size.height - footerHeight - finishHeight - 32)
             let typography = ReaderTypography(size: showsPage ? pageFontSize : sentenceFontSize, lineSpacing: showsPage ? 5 : 7)
             let metric = PageMetric(chapter: position.chapter, width: width, height: textHeight, fontSize: pageFontSize)
             let pages = pagination?.metric == metric ? pagination?.ranges : nil
@@ -87,6 +91,15 @@ struct PaginatedReadingView: View {
                         .foregroundStyle(Paper.accent)
                         .disabled(translation == .working)
                         .accessibilityIdentifier("translateSentence")
+                    }
+
+                    if lastChapter, !isFinished, range.upperBound == chapter.sentences.count, !showsPage || page != nil {
+                        Button("Finish book") {
+                            turn(forward: true, range: range, pages: pages, pageIndex: pageIndex)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .disabled(isBusy)
                     }
 
                     Text(progress(pageIndex: pageIndex, pages: pages))
@@ -159,6 +172,7 @@ struct PaginatedReadingView: View {
         if forward {
             let last = ReadingPosition(chapter: position.chapter, sentence: range.upperBound - 1)
             target = book.position(after: last)
+            if target == nil, !isFinished { finish(range) }
         } else if let pages, let pageIndex, pageIndex > 0 {
             target = ReadingPosition(chapter: position.chapter, sentence: pages[pageIndex - 1].lowerBound)
         } else {

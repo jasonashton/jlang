@@ -264,3 +264,107 @@ final class ReaderTests: XCTestCase {
         return url
     }
 }
+
+extension ReaderTests {
+    func testReadingActivitySurvivesRelaunchWithoutCountingBookmarksOrRetries() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = directory.appendingPathComponent("library")
+        let source = try writeBook(to: directory)
+        let calendar = studyCalendar
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12)))
+        let store = LibraryStore(directory: library, calendar: calendar)
+        _ = try await store.importBook(from: source)
+
+        let target = ReadingPosition(sentence: 2)
+        _ = try await store.move(to: target, passing: 0..<2, on: day)
+        _ = try await store.move(to: target, passing: 0..<2, on: day)
+        _ = try await store.move(to: ReadingPosition(sentence: 1), on: day)
+        _ = try await store.move(to: target, passing: 1..<2, on: day)
+        _ = try await store.move(to: ReadingPosition(chapter: 1), on: day)
+        _ = try await store.finish(passing: 0..<2, on: day)
+
+        let reopened = LibraryStore(directory: library, calendar: calendar)
+        let resumed = try await reopened.resume()
+        XCTAssertEqual(resumed?.entry.finishedAt, day)
+        _ = try await reopened.finish(passing: 0..<2, on: day)
+        let stats = try await reopened.statistics(for: .day, containing: day, today: day)
+        XCTAssertEqual(stats.totals.wordsRead, 10)
+        XCTAssertEqual(stats.totals.sentencesRead, 5)
+        XCTAssertEqual(stats.currentStreak, 1)
+    }
+
+    func testVocabularyActivityTracksFirstMilestonesAndCurrentStatus() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"pies":{"meaning":"dog","status":"known"},"kot":{"meaning":"cat","status":"learning"}}"#.utf8)
+            .write(to: directory.appendingPathComponent("word-cards.json"))
+        let calendar = studyCalendar
+        let monday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 2, hour: 12)))
+        let tuesday = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: monday))
+        let wednesday = try XCTUnwrap(calendar.date(byAdding: .day, value: 2, to: monday))
+        let store = LibraryStore(directory: directory, calendar: calendar)
+        _ = try await store.saveWordCard(WordCard(status: .learning), for: "PSA", on: monday)
+        _ = try await store.saveWordCard(WordCard(status: .learning), for: "psa", on: monday)
+        _ = try await store.saveWordCard(WordCard(status: .learned), for: "pies", on: monday)
+        _ = try await store.saveWordCard(WordCard(status: .learned), for: "psa", on: tuesday)
+        _ = try await store.saveWordCard(WordCard(status: .learned), for: "kot", on: tuesday)
+        _ = try await store.saveWordCard(WordCard(status: .learned), for: "psom", on: tuesday)
+        _ = try await store.saveWordCard(WordCard(meaning: "dog", status: .learned), for: "psom", on: tuesday)
+        _ = try await store.saveWordCard(WordCard(status: .ignored), for: "Andrzej", on: tuesday)
+
+        let reopened = LibraryStore(directory: directory, calendar: calendar)
+        _ = try await reopened.saveWordCard(WordCard(status: .learning), for: "psom", on: wednesday)
+        _ = try await reopened.saveWordCard(WordCard(status: .learned), for: "psom", on: wednesday)
+        _ = try await reopened.saveWordCard(WordCard(status: .learning), for: "psa", on: wednesday)
+        let first = try await reopened.statistics(for: .day, containing: monday, today: wednesday)
+        XCTAssertEqual(first.totals.wordsAdded, 1)
+        XCTAssertEqual(first.totals.newKnownWords, 0)
+        let next = try await reopened.statistics(for: .day, containing: tuesday, today: wednesday)
+        XCTAssertEqual(next.totals.wordsAdded, 1)
+        XCTAssertEqual(next.totals.wordsLearned, 2)
+        XCTAssertEqual(next.totals.newKnownWords, 3)
+        let week = try await reopened.statistics(for: .week, containing: wednesday, today: wednesday)
+        XCTAssertEqual(week.totals.wordsAdded, 2)
+        XCTAssertEqual(week.totals.wordsLearned, 3)
+        XCTAssertEqual(week.totals.newKnownWords, 3)
+        XCTAssertEqual(week.learningWords, 1)
+        XCTAssertEqual(week.knownWords, 3)
+        XCTAssertEqual(week.activeDays, 3)
+    }
+
+    func testStreakAndPeriodBoundariesUseLocalCalendarDays() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calendar = studyCalendar
+        func date(_ iso: String) throws -> Date { try XCTUnwrap(ISO8601DateFormatter().date(from: iso)) }
+        let december = try date("2025-12-31T20:00:00Z")
+        let march7 = try date("2026-03-08T04:55:00Z")
+        let march8 = try date("2026-03-09T03:55:00Z")
+        let march9 = try date("2026-03-09T04:05:00Z")
+        let march10 = try date("2026-03-11T03:55:00Z")
+        let march11 = try date("2026-03-11T04:05:00Z")
+        let store = LibraryStore(directory: directory, calendar: calendar)
+        for (word, moment) in [("grudzień", december), ("sobota", march7), ("niedziela", march8), ("poniedziałek", march9)] {
+            _ = try await store.saveWordCard(WordCard(status: .learning), for: word, on: moment)
+        }
+        let day = try await store.statistics(for: .day, containing: march8, today: march10)
+        XCTAssertEqual(day.totals.wordsAdded, 1)
+        XCTAssertEqual(day.currentStreak, 3)
+        let week = try await store.statistics(for: .week, containing: march9, today: march10)
+        XCTAssertEqual(week.totals.wordsAdded, 1)
+        let year = try await store.statistics(for: .year, containing: march9, today: march11)
+        XCTAssertEqual(year.totals.wordsAdded, 3)
+        XCTAssertEqual(year.currentStreak, 0)
+        XCTAssertEqual(year.longestStreak, 3)
+        let all = try await store.statistics(for: .allTime, containing: march9, today: march11)
+        XCTAssertEqual(all.totals.wordsAdded, 4)
+    }
+
+    private var studyCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        calendar.firstWeekday = 2
+        return calendar
+    }
+}

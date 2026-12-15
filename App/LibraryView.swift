@@ -7,6 +7,7 @@ struct LibraryView: View {
     let coverURL: (LibraryBook) -> URL?
     let open: (LibraryBook) -> Void
     let showInfo: (LibraryBook) -> Void
+    let showStats: () -> Void
     let showImport: () -> Void
 
     var body: some View {
@@ -36,12 +37,29 @@ struct LibraryView: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 libraryTitle
                 Spacer(minLength: 0)
-                importButton
+                headerActions
             }
             VStack(alignment: .leading, spacing: 12) {
                 libraryTitle
-                importButton
+                headerActions
             }
+        }
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: 8) {
+            Button(action: showStats) {
+                Label("Stats", systemImage: "chart.bar.xaxis")
+                    .labelStyle(.iconOnly)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Paper.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(Paper.surface, in: Circle())
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("openStats")
+            importButton
         }
     }
 

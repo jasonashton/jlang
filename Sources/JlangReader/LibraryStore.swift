@@ -12,6 +12,7 @@ public struct LibraryBook: Codable, Equatable, Identifiable, Sendable {
     public fileprivate(set) var lastOpenedAt: Date?
     public fileprivate(set) var position: ReadingPosition
     public fileprivate(set) var sentenceNumber: Int
+    public fileprivate(set) var finishedAt: Date?
 }
 
 public struct ReadingSession: Sendable {
@@ -33,15 +34,23 @@ public actor LibraryStore {
         var entries: [LibraryBook] = []
         var openBookID: String?
         var encounteredForms: Set<String>?
+        var readingActivity: [Int: ReadingActivity]?
+    }
+
+    private struct ReadingActivity: Codable {
+        var words = 0
+        var sentences = 0
     }
 
     private let directory: URL
+    private let calendar: Calendar
     private var catalog: Catalog?
     private var session: ReadingSession?
-    private var cards: [String: WordCard]?
+    private var cards: [String: StoredWordCard]?
 
-    public init(directory: URL) {
+    public init(directory: URL, calendar: Calendar = .autoupdatingCurrent) {
         self.directory = directory
+        self.calendar = calendar
     }
 
     public nonisolated func coverURL(for book: LibraryBook) -> URL? {
@@ -120,23 +129,43 @@ public actor LibraryStore {
         return opened
     }
 
-    public func move(to position: ReadingPosition, passing sentences: Range<Int>? = nil) throws -> ReadingSession {
+    public func move(
+        to position: ReadingPosition, passing sentences: Range<Int>? = nil, on date: Date = .now
+    ) throws -> ReadingSession {
+        try updatePosition(to: position, passing: sentences, on: date, finishing: false)
+    }
+
+    public func finish(passing sentences: Range<Int>, on date: Date = .now) throws -> ReadingSession {
+        guard let session, let last = session.book.chapters.last else { throw CocoaError(.fileReadCorruptFile) }
+        let position = ReadingPosition(chapter: session.book.chapters.count - 1, sentence: last.sentences.count - 1)
+        return try updatePosition(to: position, passing: sentences, on: date, finishing: true)
+    }
+
+    private func updatePosition(
+        to position: ReadingPosition, passing sentences: Range<Int>?, on date: Date, finishing: Bool
+    ) throws -> ReadingSession {
         var next = try loadCatalog()
         guard var opened = session, opened.book.contains(position),
               let index = next.entries.firstIndex(where: { $0.id == opened.entry.id }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        if finishing, opened.entry.finishedAt != nil { return opened }
+        if !finishing, position == opened.entry.position { return opened }
         let ordinal = opened.book.ordinal(at: position)
-        if ordinal > opened.entry.sentenceNumber, let sentences {
+        if let sentences, finishing || ordinal > opened.entry.sentenceNumber {
             let chapter = opened.book.chapters[opened.entry.position.chapter]
-            guard sentences.lowerBound >= 0, sentences.upperBound <= chapter.sentences.count else {
+            guard sentences.contains(opened.entry.position.sentence), sentences.lowerBound >= 0,
+                  sentences.upperBound <= chapter.sentences.count else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            var encountered = next.encounteredForms ?? []
-            for text in chapter.sentences[sentences] {
-                encountered.formUnion(WordForms.ranges(in: text).map { WordForms.key(for: String(text[$0])) })
+            let last = ReadingPosition(chapter: opened.entry.position.chapter, sentence: sentences.upperBound - 1)
+            if finishing {
+                guard position == last else { throw CocoaError(.fileReadCorruptFile) }
+                opened.entry.finishedAt = date
+            } else {
+                guard position == opened.book.position(after: last) else { throw CocoaError(.fileReadCorruptFile) }
             }
-            next.encounteredForms = encountered
+            recordReading(chapter.sentences[sentences], on: date, in: &next)
         }
         opened.entry.position = position
         opened.entry.sentenceNumber = ordinal
@@ -144,6 +173,22 @@ public actor LibraryStore {
         try save(next)
         session = opened
         return opened
+    }
+
+    private func recordReading(_ passage: ArraySlice<String>, on date: Date, in catalog: inout Catalog) {
+        var encountered = catalog.encounteredForms ?? []
+        var words = 0
+        for text in passage {
+            let ranges = WordForms.ranges(in: text)
+            words += ranges.count
+            encountered.formUnion(ranges.map { WordForms.key(for: String(text[$0])) })
+        }
+        let day = calendar.studyDay(for: date)
+        var activity = catalog.readingActivity ?? [:]
+        activity[day, default: ReadingActivity()].words += words
+        activity[day, default: ReadingActivity()].sentences += passage.count
+        catalog.encounteredForms = encountered
+        catalog.readingActivity = activity
     }
 
     public func closeBook() throws {
@@ -198,7 +243,7 @@ public actor LibraryStore {
         let cards = try loadWordCards()
         let encountered = try loadCatalog().encounteredForms
         return Dictionary(uniqueKeysWithValues: spellings.map { spelling in
-            var card = cards[spelling] ?? WordCard()
+            var card = cards[spelling]?.card ?? WordCard()
             if card.status == .unencountered, encountered?.contains(spelling) == true {
                 card.status = .encountered
             }
@@ -207,19 +252,39 @@ public actor LibraryStore {
     }
 
     @discardableResult
-    public func saveWordCard(_ card: WordCard, for word: String) throws -> WordCard {
+    public func saveWordCard(_ card: WordCard, for word: String, on date: Date = .now) throws -> WordCard {
         var next = try loadWordCards()
         let spelling = WordForms.key(for: word)
-        let previous = next[spelling]
+        var record = next[spelling] ?? StoredWordCard(card: WordCard())
+        let previous = record.card
         var saved = card
-        if previous?.wasLearning == true || previous?.status == .learning || card.status == .learning {
+        if previous.wasLearning == true || previous.status == .learning || card.status == .learning {
             saved.wasLearning = true
         }
-        next[spelling] = saved
+        record.update(saved, on: calendar.studyDay(for: date))
+        next[spelling] = record
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONEncoder().encode(next).write(to: wordCardsURL, options: .atomic)
         cards = next
         return saved
+    }
+
+    public func statistics(
+        for period: StudyPeriod, containing date: Date, today: Date = .now
+    ) throws -> StudyStatistics {
+        let reading = try loadCatalog().readingActivity ?? [:]
+        var daily = reading.mapValues { StudyTotals(wordsRead: $0.words, sentencesRead: $0.sentences) }
+        var known = 0
+        var learning = 0
+        for record in try loadWordCards().values {
+            if record.card.status == .learned { known += 1 }
+            if record.card.status == .learning { learning += 1 }
+            if let added = record.milestones.added, added > 0 { daily[added, default: StudyTotals()].wordsAdded += 1 }
+            if let learned = record.milestones.learned, learned > 0 { daily[learned, default: StudyTotals()].wordsLearned += 1 }
+            if let known = record.milestones.known, known > 0 { daily[known, default: StudyTotals()].newKnownWords += 1 }
+        }
+        return StudyStatistics(daily: daily, knownWords: known, learningWords: learning,
+                               period: period, containing: date, today: today, calendar: calendar)
     }
 
     private func readBook(for entry: inout LibraryBook) throws -> Book {
@@ -246,10 +311,10 @@ public actor LibraryStore {
 
     private var wordCardsURL: URL { directory.appendingPathComponent("word-cards.json") }
 
-    private func loadWordCards() throws -> [String: WordCard] {
+    private func loadWordCards() throws -> [String: StoredWordCard] {
         if let cards { return cards }
         do {
-            let loaded = try JSONDecoder().decode([String: WordCard].self, from: Data(contentsOf: wordCardsURL))
+            let loaded = try JSONDecoder().decode([String: StoredWordCard].self, from: Data(contentsOf: wordCardsURL))
             cards = loaded
             return loaded
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {

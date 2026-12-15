@@ -60,3 +60,55 @@ public enum WordForms {
         word.lowercased(with: Locale(identifier: "pl_PL")).precomposedStringWithCanonicalMapping
     }
 }
+
+struct StoredWordCard: Codable {
+    struct Milestones: Codable {
+        var added: Int?
+        var learned: Int?
+        var known: Int?
+    }
+
+    private enum CodingKeys: String, CodingKey { case milestones }
+
+    // A zero day preserves an existing milestone whose date is unknown.
+    private static let undated = 0
+
+    private(set) var card: WordCard
+    private(set) var milestones = Milestones()
+
+    init(card: WordCard) {
+        self.card = card
+        if Self.isSavedForStudy(card) || card.wasLearning == true { milestones.added = Self.undated }
+        if card.status == .learned {
+            milestones.known = Self.undated
+            if milestones.added != nil { milestones.learned = Self.undated }
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        self.init(card: try WordCard(from: decoder))
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        milestones = try container.decodeIfPresent(Milestones.self, forKey: .milestones) ?? milestones
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try card.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(milestones, forKey: .milestones)
+    }
+
+    mutating func update(_ next: WordCard, on day: Int) {
+        let hadBeenAdded = milestones.added != nil
+        if !hadBeenAdded, Self.isSavedForStudy(next) { milestones.added = day }
+        if next.status == .learned, card.status != .learned {
+            if milestones.known == nil { milestones.known = day }
+            if milestones.learned == nil, hadBeenAdded { milestones.learned = day }
+        }
+        card = next
+    }
+
+    private static func isSavedForStudy(_ card: WordCard) -> Bool {
+        card.status == .learning
+            || (card.status != .ignored && !card.meaning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+}
