@@ -39,3 +39,11 @@ A **Known word** that the learner had earlier marked as unknown.
 **Saved phrase**
 
 A multiword expression the learner saves as a vocabulary item with its own meaning and known status.
+
+**Backup**
+
+A recoverable copy of the learner’s jlang data kept apart from their phone.
+
+**Restore**
+
+Recovery of the learner’s jlang data from a **Backup** onto a replacement phone.
