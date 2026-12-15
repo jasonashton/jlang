@@ -15,187 +15,194 @@ struct LibraryView: View {
     let showSettings: () -> Void
     let showImport: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
+            VStack(alignment: .leading, spacing: 24) {
                 header
-                studyCard
-                Button(action: showReview) {
-                    HStack {
-                        Label("Review", systemImage: "rectangle.on.rectangle")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Paper.secondary)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(16)
-                    .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14))
-                    .contentShape(RoundedRectangle(cornerRadius: 14))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("openReview")
                 if let current = books.first {
                     continueReading(current)
-                    if books.count > 1 {
-                        otherBooks
-                    }
                 } else {
                     emptyLibrary
                 }
+                study
+                if books.count > 1 { otherBooks }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 30)
-            .padding(.bottom, 28)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 32)
             .frame(maxWidth: 620)
             .frame(maxWidth: .infinity)
         }
         .accessibilityIdentifier("library")
     }
 
-    private var studyCard: some View {
-        Button(action: showStats) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("Current streak", systemImage: "flame")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 8)
-                    Text(currentStreak.map(dayCount) ?? "—")
-                        .font(.system(.title3, design: .serif).monospacedDigit())
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Paper.secondary)
-                        .accessibilityHidden(true)
-                }
-                DailyStudyGoalView(progress: studyProgress, title: "Today’s study goal")
-            }
-            .padding(16)
-            .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14))
-            .contentShape(RoundedRectangle(cornerRadius: 14))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("libraryStudyProgress")
-    }
-
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                libraryTitle
-                Spacer(minLength: 8)
-                headerActions
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                libraryTitle
-                headerActions
-            }
-        }
-    }
-
-    private var headerActions: some View {
-        HStack(spacing: 8) {
-            headerButton("Vocabulary", icon: "text.book.closed", action: showVocabulary)
-                .accessibilityIdentifier("openVocabulary")
-            headerButton("Stats", icon: "chart.bar.xaxis", action: showStats)
-                .accessibilityIdentifier("openStats")
-            headerButton("Settings", icon: "gearshape", action: showSettings)
+        HStack(spacing: 4) {
+            Text("Library")
+                .font(.system(.largeTitle, design: .serif))
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            Button("Settings", systemImage: "gearshape", action: showSettings)
                 .accessibilityIdentifier("openSettings")
-            headerButton("Import EPUB", icon: "square.and.arrow.down", action: showImport)
-                .accessibilityIdentifier("openImport")
+            if !books.isEmpty {
+                Button("Import EPUB", systemImage: "plus", action: showImport)
+                    .accessibilityIdentifier("openImport")
+            }
         }
+        .labelStyle(.iconOnly)
+        .buttonStyle(LibraryToolbarStyle())
     }
 
-    private func headerButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .labelStyle(.iconOnly)
-                .font(.body.weight(.semibold))
+    private struct LibraryToolbarStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.title3.weight(.medium))
                 .foregroundStyle(Paper.accent)
                 .frame(minWidth: 44, minHeight: 44)
-                .background(Paper.surface, in: Circle())
                 .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.5 : 1)
         }
-        .buttonStyle(.plain)
-    }
-
-    private var libraryTitle: some View {
-        Text("Library")
-            .font(.system(.largeTitle, design: .serif).weight(.regular))
-            .accessibilityAddTraits(.isHeader)
     }
 
     private var emptyLibrary: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "books.vertical")
-                .font(.system(size: 27, weight: .light))
-                .foregroundStyle(Paper.accent)
-                .accessibilityHidden(true)
+        VStack(spacing: 8) {
             Text("Start with a book")
                 .font(.system(.title2, design: .serif))
-            Text("Import a Polish EPUB from Files to start reading.")
+                .accessibilityAddTraits(.isHeader)
+            Text("Choose a Polish EPUB from Files to read offline.")
                 .font(.subheadline)
                 .foregroundStyle(Paper.secondary)
+                .frame(maxWidth: 260)
+            Button("Import EPUB", systemImage: "plus", action: showImport)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .foregroundStyle(Paper.accentInk)
+                .padding(.top, 12)
+                .accessibilityIdentifier("openImport")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(24)
-        .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 32)
+    }
+
+    private var study: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                sectionTitle("Study")
+                Spacer()
+                Button("Stats", systemImage: "chart.bar.xaxis", action: showStats)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Paper.accent)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("openStats")
+            }
+            VStack(spacing: 0) {
+                Button(action: showStats) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Current streak")
+                            Spacer()
+                            Text(currentStreak.map(dayCount) ?? "—")
+                                .monospacedDigit()
+                        }
+                        .font(.subheadline.weight(.medium))
+                        DailyStudyGoalView(progress: studyProgress, title: "Today’s study goal")
+                    }
+                    .padding(.vertical, 16)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("libraryStudyProgress")
+                Divider()
+                studyLink("Review", icon: "rectangle.on.rectangle", action: showReview)
+                    .accessibilityIdentifier("openReview")
+                Divider()
+                studyLink("Vocabulary", icon: "text.book.closed", action: showVocabulary)
+                    .accessibilityIdentifier("openVocabulary")
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    private func studyLink(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .foregroundStyle(Paper.accent)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Paper.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 12)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func continueReading(_ book: LibraryBook) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Continue reading")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("Continue reading")
+            HStack(spacing: 0) {
+                Button { open(book) } label: {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                        : AnyLayout(HStackLayout(spacing: 16))
+                    layout {
+                        BookCover(url: coverURL(book), width: 76)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(book.title)
+                                .font(.system(.title3, design: .serif).weight(.medium))
+                                .lineLimit(3)
+                            if let author = book.author {
+                                Text(author)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Paper.secondary)
+                                    .lineLimit(2)
+                            }
+                            ProgressView(value: Double(book.sentenceNumber), total: Double(book.sentenceCount))
+                                .padding(.top, 8)
+                                .accessibilityLabel("Reading progress")
+                            Text("Sentence \(book.sentenceNumber) of \(book.sentenceCount)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Paper.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 16)
+                    .padding(.leading, 16)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("continueReading")
                 infoButton(book)
             }
-
-            Button { open(book) } label: {
-                HStack(alignment: .center, spacing: 16) {
-                    BookCover(url: coverURL(book), width: 76)
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text(book.title)
-                            .font(.system(.title3, design: .serif).weight(.medium))
-                            .lineLimit(3)
-                        if let author = book.author {
-                            Text(author)
-                                .font(.subheadline)
-                                .foregroundStyle(Paper.secondary)
-                                .lineLimit(2)
-                        }
-                        ProgressView(value: Double(book.sentenceNumber), total: Double(book.sentenceCount))
-                            .padding(.top, 4)
-                            .accessibilityLabel("Reading progress")
-                        Text("Sentence \(book.sentenceNumber) of \(book.sentenceCount)")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(Paper.secondary)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Paper.secondary)
-                        .accessibilityHidden(true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(15)
-                .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14))
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("continueReading")
+            .padding(.trailing, 4)
+            .background(Paper.surface, in: RoundedRectangle(cornerRadius: 14))
         }
     }
 
     private var otherBooks: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Other books")
-                .font(.headline)
-                .padding(.bottom, 8)
-                .accessibilityAddTraits(.isHeader)
+            sectionTitle("Other books")
+                .padding(.bottom, 4)
             ForEach(books.dropFirst()) { book in
                 HStack(spacing: 4) {
                     Button { open(book) } label: {
-                        HStack(spacing: 13) {
+                        HStack(spacing: 16) {
                             BookCover(url: coverURL(book), width: 42)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(book.title)
@@ -207,10 +214,6 @@ struct LibraryView: View {
                                 }
                             }
                             Spacer(minLength: 8)
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Paper.secondary)
-                                .accessibilityHidden(true)
                         }
                         .padding(.vertical, 12)
                         .contentShape(Rectangle())
@@ -257,6 +260,11 @@ struct BookCover: View {
         }
         .frame(width: width, height: width * 1.42)
         .clipShape(.rect(cornerRadius: 4))
+        .overlay {
+            if image == nil {
+                RoundedRectangle(cornerRadius: 4).strokeBorder(Paper.rule, lineWidth: 0.5)
+            }
+        }
         .accessibilityHidden(true)
         .task(id: url) {
             guard let url else {

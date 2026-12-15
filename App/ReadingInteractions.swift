@@ -96,7 +96,7 @@ struct WordPopoutLayout: Layout {
         guard let card = subviews.first else { return }
         let margin: CGFloat = 12
         let gap: CGFloat = 8
-        let width = max(1, min(270, bounds.width - 2 * margin))
+        let width = max(1, min(320, bounds.width - 2 * margin))
         let cardProposal = ProposedViewSize(width: width, height: nil)
         let height = card.sizeThatFits(cardProposal).height
 

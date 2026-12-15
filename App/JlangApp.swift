@@ -351,13 +351,7 @@ private struct ReaderRoot: View {
         .background(Paper.background.ignoresSafeArea())
         .foregroundStyle(Paper.ink)
         .tint(Paper.accent)
-        .sheet(isPresented: $showsImport) {
-            ImportView { url in
-                try await model.importBook(url)
-                showsImport = false
-            }
-            .presentationDetents([.medium, .large])
-        }
+        .modifier(BookImporter(isPresented: $showsImport, importBook: model.importBook))
         .sheet(item: $infoBook) { book in
             BookInfoView(book: book, model: model)
         }

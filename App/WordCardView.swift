@@ -151,7 +151,7 @@ struct TappableReadingText: UIViewRepresentable {
                 let mark = wordMarks[word.key, default: defaultMark]
                 guard textChanged || mark != coordinator.wordMarks[word.key, default: coordinator.defaultMark] else { continue }
 
-                let background = mark == .unknown ? UIColor(Paper.unknownWord) : word.background
+                let background = mark == .unknown ? UIColor(Paper.unknownWord).withAlphaComponent(0.65) : word.background
                 if let background {
                     storage.addAttribute(.backgroundColor, value: background, range: word.range)
                 } else {
@@ -455,8 +455,8 @@ struct WordCardView: View {
     private var meanings: [DictionaryMeaning] { lookup?.meanings ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 0) {
                 Text(word.form)
                     .font(.system(.headline, design: .serif))
                     .accessibilityIdentifier("wordCardForm")
@@ -476,6 +476,9 @@ struct WordCardView: View {
                         editingMeaning = true
                     } label: {
                         Image(systemName: "square.and.pencil")
+                            .foregroundStyle(Paper.accent)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Edit optional custom meaning")
                 }
@@ -583,12 +586,14 @@ struct WordCardView: View {
             updated.status = status
             persist(updated, dismiss: true)
         } label: {
-            Image(systemName: icon)
-                .font(.body.weight(.semibold))
-                .frame(width: 44, height: 44)
-                .foregroundStyle(selected ? Paper.accentInk : Paper.ink)
-                .background(selected ? Paper.accent : Paper.surface, in: Circle())
-                .contentShape(Rectangle())
+            ViewThatFits(in: .horizontal) {
+                Text(label).font(.subheadline.weight(.medium)).fixedSize()
+                Image(systemName: icon).font(.body)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(selected ? Paper.accentInk : Paper.ink)
+            .background(selected ? Paper.accent : Paper.surface, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

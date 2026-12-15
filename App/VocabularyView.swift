@@ -442,13 +442,10 @@ struct ReviewQueueView: View {
                         }
                         .padding(.vertical, 8)
                     }
+                    DailyStudyGoalView(progress: model.studyProgress, title: "Study goal")
+                        .padding(.vertical, 4)
                 } header: {
                     Text("Today")
-                }
-                .listRowBackground(Paper.surface)
-
-                Section {
-                    DailyStudyGoalView(progress: model.studyProgress, title: "Daily study goal")
                 }
                 .listRowBackground(Paper.surface)
 
@@ -497,6 +494,7 @@ struct ReviewQueueView: View {
             .scrollContentBackground(.hidden)
             .background(Paper.background)
             .navigationTitle("Review")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
@@ -506,6 +504,7 @@ struct ReviewQueueView: View {
                     WordReviewView(spelling: item.id, model: model, status: item.status, initialCard: item.card,
                                    newLimit: newLimit, advance: next, markKnown: model.markReviewWordKnown)
                 }
+                .tint(Paper.accent)
             }
             .alert("Review", isPresented: Binding(
                 get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
@@ -515,6 +514,7 @@ struct ReviewQueueView: View {
                 Text(errorMessage ?? "")
             }
         }
+        .tint(Paper.accent)
     }
 
     @ViewBuilder
@@ -525,7 +525,7 @@ struct ReviewQueueView: View {
     }
 
     private func reviewStat(_ value: String, title: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(value).font(.system(.title, design: .serif).monospacedDigit()).foregroundStyle(Paper.accent)
             Text(title).font(.subheadline).foregroundStyle(Paper.secondary)
         }

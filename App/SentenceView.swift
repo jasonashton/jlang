@@ -20,7 +20,7 @@ struct PaginatedReadingView: View {
     let studyInteraction: () -> Void
     let prepare: (ArraySlice<String>) async -> Void
 
-    @ScaledMetric(relativeTo: .footnote) private var pageFooterHeight = 28
+    @ScaledMetric(relativeTo: .footnote) private var pageFooterHeight = 44
     @ScaledMetric(relativeTo: .body) private var translationHeight = 96
     @State private var pagination: Pagination?
 
@@ -43,8 +43,7 @@ struct PaginatedReadingView: View {
         GeometryReader { geometry in
             let width = max(1, min(620, geometry.size.width - 48))
             let lastChapter = position.chapter + 1 == book.chapters.count
-            let footerHeight = !showsPage || (lastChapter && !isFinished)
-                ? max(44, pageFooterHeight) : pageFooterHeight
+            let footerHeight = max(44, pageFooterHeight)
             let textHeight = max(1, geometry.size.height - footerHeight - 32)
             let metric = PageMetric(chapter: position.chapter, width: width, height: textHeight, typography: typography)
             let pages = pagination?.metric == metric ? pagination?.ranges : nil
@@ -92,11 +91,19 @@ struct PaginatedReadingView: View {
 
                 let canFinish = lastChapter && !isFinished && range.upperBound == chapter.sentences.count
                     && (!showsPage || page != nil)
-                HStack(spacing: 10) {
-                    Text(progress(pageIndex: pageIndex, pages: pages))
+                let canTurn = !isBusy && (!showsPage || pageIndex != nil)
+                HStack(spacing: 4) {
+                    Button {
+                        turn(forward: false, range: range, pages: pages, pageIndex: pageIndex)
+                    } label: {
+                        turnIcon(forward: false)
+                    }
+                    .disabled(!canTurn || (position.chapter == 0 && range.lowerBound == 0))
+
+                    progressLabel(pageIndex: pageIndex, pages: pages)
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(Paper.secondary)
-                        .frame(maxWidth: .infinity, alignment: !showsPage || canFinish ? .leading : .center)
+                        .frame(maxWidth: .infinity, alignment: showsPage ? .center : .leading)
                         .accessibilityIdentifier(showsPage ? "pagePosition" : "sentencePosition")
                         .accessibilityAdjustableAction { direction in
                             switch direction {
@@ -105,15 +112,6 @@ struct PaginatedReadingView: View {
                             @unknown default: break
                             }
                         }
-
-                    if canFinish {
-                        Button {
-                            turn(forward: true, range: range, pages: pages, pageIndex: pageIndex)
-                        } label: {
-                            footerLabel("Finish book", systemImage: "checkmark")
-                        }
-                        .disabled(isBusy)
-                    }
 
                     if !showsPage {
                         SpeechPlaybackButton(
@@ -136,11 +134,22 @@ struct PaginatedReadingView: View {
                         .disabled(translation == .working)
                         .accessibilityIdentifier("translateSentence")
                     }
+
+                    Button {
+                        turn(forward: true, range: range, pages: pages, pageIndex: pageIndex)
+                    } label: {
+                        if canFinish {
+                            footerLabel("Finish book", systemImage: "checkmark")
+                        } else {
+                            turnIcon(forward: true)
+                        }
+                    }
+                    .disabled(!canTurn || (lastChapter && isFinished && range.upperBound == chapter.sentences.count))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Paper.accent)
                 .frame(minHeight: footerHeight)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 12)
                 .background(Paper.surface)
             }
             .contentShape(Rectangle())
@@ -158,6 +167,17 @@ struct PaginatedReadingView: View {
                 await prepare(chapter.sentences[prefetchRange(for: range, pages: pages, pageIndex: pageIndex)])
             }
         }
+    }
+
+    private func turnIcon(forward: Bool) -> some View {
+        let title = showsPage
+            ? (forward ? "Next page" : "Previous page")
+            : (forward ? "Next sentence" : "Previous sentence")
+        return Label(title, systemImage: forward ? "chevron.right" : "chevron.left")
+            .labelStyle(.iconOnly)
+            .font(.body.weight(.medium))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 
     private func footerLabel(_ title: String, systemImage: String) -> some View {
@@ -189,12 +209,21 @@ struct PaginatedReadingView: View {
         return max(0, range.lowerBound - 1)..<min(chapter.sentences.count, range.upperBound + 3)
     }
 
-    private func progress(pageIndex: Int?, pages: [Range<Int>]?) -> String {
-        if showsPage {
-            guard let pageIndex, let pages else { return "Page" }
-            return "Page \(pageIndex + 1) of \(pages.count)"
+    @ViewBuilder
+    private func progressLabel(pageIndex: Int?, pages: [Range<Int>]?) -> some View {
+        if showsPage && pageIndex == nil {
+            Text("Page")
+        } else {
+            let current = (pageIndex ?? position.sentence) + 1
+            let total = pages?.count ?? chapter.sentences.count
+            let label = showsPage ? "Page \(current) of \(total)" : "Sentence \(current) of \(total)"
+            ViewThatFits(in: .horizontal) {
+                Text(label).fixedSize()
+                Text("\(current) / \(total)")
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
         }
-        return "Sentence \(position.sentence + 1) of \(chapter.sentences.count)"
     }
 
     private func turn(forward: Bool, range: Range<Int>, pages: [Range<Int>]?, pageIndex: Int?) {
@@ -301,10 +330,10 @@ private enum TranslationPanel: Equatable {
 
     var buttonTitle: String {
         switch self {
-        case .hidden: "Translate sentence"
+        case .hidden: "Translate"
         case .working: "Translating…"
-        case .result: "Hide translation"
-        case .failed: "Retry translation"
+        case .result: "Hide"
+        case .failed: "Retry"
         }
     }
 }
