@@ -215,8 +215,17 @@ final class ReaderModel {
 
     func studyInteraction() {
         guard let interval = studyClock.interact(date: .now, uptime: ProcessInfo.processInfo.systemUptime) else { return }
+        recordStudy(interval)
+    }
+
+    func recordStudy(_ interval: DateInterval) {
         Task {
-            do { studyProgress = try await store.recordActiveStudy(interval) }
+            do {
+                let progress = try await store.recordActiveStudy(interval)
+                let reachedGoal = studyProgress.activeSeconds < progress.goal.seconds && progress.activeSeconds >= progress.goal.seconds
+                studyProgress = progress
+                if reachedGoal, session == nil { await refreshStudyDisplay(isLibrary: true) }
+            }
             catch { errorMessage = error.localizedDescription }
         }
     }

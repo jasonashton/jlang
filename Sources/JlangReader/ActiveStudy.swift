@@ -48,6 +48,8 @@ public struct StudyDayEnd: Equatable, Sendable {
 }
 
 public struct StudyClock {
+    public static let reviewIdleLimit: TimeInterval = 60
+
     private struct Sample {
         let date: Date
         let uptime: TimeInterval

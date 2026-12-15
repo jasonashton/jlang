@@ -726,6 +726,38 @@ extension ReaderTests {
         XCTAssertTrue(earned.todayKeepsStreak)
     }
 
+    func testReadingAndReviewTimeShareTheGoalAcrossTheStudyDayCutoff() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calendar = studyCalendar
+        let cutoff = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 9, hour: 3)))
+        let store = LibraryStore(directory: directory, calendar: calendar)
+        try await store.setStudyDayEnd(try XCTUnwrap(StudyDayEnd(minutesAfterMidnight: 180)), on: cutoff - 300)
+        try await store.setStudyGoal(.two, on: cutoff - 300)
+        try await store.recordActiveStudy(DateInterval(start: cutoff - 140, duration: 90), today: cutoff - 50)
+
+        var review = StudyClock()
+        review.begin(idleLimit: StudyClock.reviewIdleLimit, date: cutoff - 40, uptime: 100)
+        let acrossCutoff = try XCTUnwrap(review.interact(date: cutoff + 10, uptime: 150))
+        let progress = try await store.recordActiveStudy(acrossCutoff, today: cutoff + 10)
+        XCTAssertEqual(progress.activeSeconds, 10)
+        XCTAssertNil(review.interact(date: cutoff + 80, uptime: 220))
+        let afterIdle = try XCTUnwrap(review.interact(date: cutoff + 95, uptime: 235))
+        try await store.recordActiveStudy(afterIdle, today: cutoff + 95)
+
+        let previousDate = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: cutoff))
+        let previous = try await store.statistics(for: .day, containing: previousDate, today: cutoff + 95)
+        XCTAssertEqual(previous.totals.activeSeconds, 130)
+        XCTAssertEqual(previous.currentStreak, 1)
+        XCTAssertFalse(previous.todayKeepsStreak)
+
+        try await store.recordActiveStudy(DateInterval(start: cutoff + 100, duration: 95), today: cutoff + 195)
+        let current = try await store.statistics(for: .day, containing: cutoff, today: cutoff + 195)
+        XCTAssertEqual(current.todayActiveSeconds, 120)
+        XCTAssertEqual(current.currentStreak, 2)
+        XCTAssertTrue(current.todayKeepsStreak)
+    }
+
     func testStudyTimeSplitsAtLocalMidnightAndExtendsImportedStreak() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

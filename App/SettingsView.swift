@@ -172,7 +172,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Streak")
                 } footer: {
-                    Text("Confirmed reading time counts toward your daily goal. Set a time after midnight to count late-night reading toward the previous day. Saved activity keeps its original dates.")
+                    Text("Active reading and review time count toward your daily goal. Set a time after midnight to count late-night study toward the previous day. Saved activity keeps its original dates.")
                 }
                 .listRowBackground(Paper.surface)
 

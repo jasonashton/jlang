@@ -448,6 +448,11 @@ struct ReviewQueueView: View {
                 .listRowBackground(Paper.surface)
 
                 Section {
+                    DailyStudyGoalView(progress: model.studyProgress, title: "Daily study goal")
+                }
+                .listRowBackground(Paper.surface)
+
+                Section {
                     Button("Start review", systemImage: "play.fill") { Task { await start() } }
                         .disabled(isStarting)
                         .accessibilityIdentifier("startReview")
@@ -565,6 +570,7 @@ private struct WordReviewView: View {
     let markKnown: (String) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var card: VocabularyReviewCard?
     @State private var choices: [VocabularyReviewCard] = []
     @State private var isLoading = true
@@ -574,6 +580,14 @@ private struct WordReviewView: View {
     @State private var isGraded = false
     @State private var errorMessage: String?
     @State private var details: VocabularyReviewDetails?
+    @State private var isVisible = false
+    @State private var reviewClock: StudyClock?
+
+    private var activeReviewWord: String? {
+        guard isVisible, scenePhase == .active, !isGraded, !isSaving, errorMessage == nil, let card,
+              card.due.map({ $0 <= .now }) ?? true else { return nil }
+        return card.spelling
+    }
 
     var body: some View {
         Form {
@@ -593,7 +607,7 @@ private struct WordReviewView: View {
                         }
                         Spacer()
                         SpeechPlaybackButton(speech: model.speech, target: .reviewWord, text: card.spelling,
-                                             title: "Play word")
+                                             title: "Play word", onInteraction: reviewInteraction)
                             .buttonStyle(.borderless)
                             .accessibilityIdentifier("playReviewWord")
                     }
@@ -605,13 +619,22 @@ private struct WordReviewView: View {
                             if isRevealed {
                                 Text(card.meaning)
                             } else {
-                                Button("Reveal meaning") { isRevealed = true }
+                                Button("Reveal meaning") {
+                                    reviewInteraction()
+                                    isRevealed = true
+                                }
                             }
                         }
                     }
                     if isRevealed {
-                        Button("Forgot") { Task { await grade(card, .forgot) } }
-                        Button("Recalled") { Task { await grade(card, .recalled) } }
+                        Button("Forgot") {
+                            reviewInteraction()
+                            Task { await grade(card, .forgot) }
+                        }
+                        Button("Recalled") {
+                            reviewInteraction()
+                            Task { await grade(card, .recalled) }
+                        }
                     }
                     if let advance, isGraded || (card.due.map { $0 > .now } ?? false) {
                         Button("Next word") {
@@ -640,7 +663,7 @@ private struct WordReviewView: View {
                         Text(example.sentence).font(.system(.body, design: .serif))
                         Text(example.bookTitle).font(.caption).foregroundStyle(Paper.secondary)
                         SpeechPlaybackButton(speech: model.speech, target: .reviewSentence, text: example.sentence,
-                                             title: "Play sentence", showsTitle: true)
+                                             title: "Play sentence", showsTitle: true, onInteraction: reviewInteraction)
                             .accessibilityIdentifier("playReviewSentence")
                     }
                     .listRowBackground(Paper.surface)
@@ -700,6 +723,14 @@ private struct WordReviewView: View {
         .background(Paper.background)
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { isVisible = true }
+        .onDisappear {
+            isVisible = false
+            reviewClock = nil
+        }
+        .onChange(of: activeReviewWord, initial: true) { _, word in
+            reviewClock = word.map { _ in beginReviewClock() }
+        }
         .toolbar {
             if advance != nil {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -734,6 +765,23 @@ private struct WordReviewView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+    }
+
+    private func beginReviewClock() -> StudyClock {
+        var clock = StudyClock()
+        clock.begin(idleLimit: StudyClock.reviewIdleLimit, date: .now, uptime: ProcessInfo.processInfo.systemUptime)
+        return clock
+    }
+
+    private func reviewInteraction() {
+        guard activeReviewWord != nil else { return }
+        guard var clock = reviewClock else {
+            reviewClock = beginReviewClock()
+            return
+        }
+        let interval = clock.interact(date: .now, uptime: ProcessInfo.processInfo.systemUptime)
+        reviewClock = clock
+        if let interval { model.recordStudy(interval) }
     }
 
     private func grade(_ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade) async {
