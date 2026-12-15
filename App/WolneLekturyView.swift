@@ -7,6 +7,7 @@ struct WolneLekturyView: View {
     let model: ReaderModel
     let close: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage("wolneLekturySort") private var sort: WolneLekturySort = .catalogOrder
 
     @State private var catalog: WolneLekturyCatalog?
     @State private var query = ""
@@ -76,7 +77,8 @@ struct WolneLekturyView: View {
     }
 
     private func bookList(_ catalog: WolneLekturyCatalog) -> some View {
-        let books = catalog.matching(query, filters: filters)
+        let coverage = model.bookVocabularyCoverage
+        let books = sort.ordered(catalog.matching(query, filters: filters), coverage: coverage)
         let imported = Set(model.books.compactMap(\.wolneLekturyURL))
         return List(books) { book in
             NavigationLink(value: book) {
@@ -95,7 +97,7 @@ struct WolneLekturyView: View {
                         if !book.genre.isEmpty {
                             Text(WolneLekturyLabels.metadata(book.genre)).font(.caption).foregroundStyle(Paper.secondary)
                         }
-                        if let fraction = model.bookVocabularyCoverage[BookVocabularyCoverage.key(for: book)]?.fraction {
+                        if let fraction = coverage[BookVocabularyCoverage.key(for: book)]?.fraction {
                             KnownWordsLabel(fraction: fraction)
                         }
                     }
@@ -128,29 +130,49 @@ struct WolneLekturyView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 16) {
-                Button {
-                    showsFilters = true
-                } label: {
-                    Label(filters.count == 0 ? "Filters" : "Filters (\(filters.count))",
-                          systemImage: "line.3.horizontal.decrease.circle")
-                }
-                if !typeSize.isAccessibilitySize {
-                    Text(books.count == 1 ? "1 book" : "\(books.count.formatted()) books")
-                        .foregroundStyle(Paper.secondary)
-                }
-                Spacer(minLength: 0)
-                if translationUnavailable {
-                    Button("Retry English", systemImage: "arrow.clockwise") {
-                        translationUnavailable = false
-                        translationAttempt += 1
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    Button {
+                        showsFilters = true
+                    } label: {
+                        Label(filters.count == 0 ? "Filters" : "Filters (\(filters.count))",
+                              systemImage: "line.3.horizontal.decrease.circle")
                     }
+                    Menu {
+                        Picker("Sort", selection: $sort) {
+                            Text("Catalog order").tag(WolneLekturySort.catalogOrder)
+                            Text("Highest percentage known").tag(WolneLekturySort.mostKnown)
+                            Text("Lowest percentage known").tag(WolneLekturySort.leastKnown)
+                        }
+                    } label: {
+                        Label("Sort", systemImage: sort == .catalogOrder
+                              ? "arrow.up.arrow.down.circle" : "arrow.up.arrow.down.circle.fill")
+                    }
+                    Spacer(minLength: 0)
+                    if !typeSize.isAccessibilitySize {
+                        Text(books.count == 1 ? "1 book" : "\(books.count.formatted()) books")
+                            .foregroundStyle(Paper.secondary)
+                    }
+                    if translationUnavailable {
+                        Button("Retry English", systemImage: "arrow.clockwise") {
+                            translationUnavailable = false
+                            translationAttempt += 1
+                        }
+                        .labelStyle(.iconOnly)
+                    }
+                }
+                .frame(minHeight: 48)
+                if sort != .catalogOrder, let first = books.first,
+                   coverage[BookVocabularyCoverage.key(for: first)]?.fraction == nil {
+                    Text("Open a book to check its known-word percentage.")
+                        .font(.footnote)
+                        .foregroundStyle(Paper.secondary)
+                        .padding(.bottom, 10)
                 }
             }
             .font(.subheadline.weight(.medium))
             .buttonStyle(.borderless)
             .padding(.horizontal, 16)
-            .frame(minHeight: 48)
             .background(Paper.background)
             .overlay(alignment: .bottom) { Divider() }
         }

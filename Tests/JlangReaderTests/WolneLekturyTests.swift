@@ -33,6 +33,32 @@ final class WolneLekturyTests: XCTestCase {
         XCTAssertEqual(books[1].difficulty, .challenging)
     }
 
+    func testKnownWordSortRanksByPercentageAndKeepsUnscoredBooksLast() throws {
+        let slugs = ["unscored", "high", "low", "also-high", "zero", "no-words"]
+        let records = slugs.map { slug in
+            [
+                "slug": slug, "title": slug, "author": "Autor", "genre": "Powieść",
+                "url": "https://wolnelektury.pl/katalog/lektura/\(slug)/",
+                "href": "https://wolnelektury.pl/api/books/\(slug)/"
+            ]
+        }
+        let data = try JSONSerialization.data(withJSONObject: records)
+        let books = try JSONDecoder().decode([WolneLekturyBook].self, from: data)
+        let counts = ["high": (9, 10), "low": (80, 100), "also-high": (90, 100),
+                      "zero": (0, 10), "no-words": (0, 0)]
+        let coverage = Dictionary(uniqueKeysWithValues: books.compactMap { book -> (String, BookVocabularyCoverage)? in
+            guard let (known, total) = counts[book.id] else { return nil }
+            return (BookVocabularyCoverage.key(for: book),
+                    BookVocabularyCoverage(knownWords: known, totalWords: total, checkedAt: .now))
+        })
+
+        XCTAssertEqual(WolneLekturySort.catalogOrder.ordered(books, coverage: coverage).map(\.id), slugs)
+        XCTAssertEqual(WolneLekturySort.mostKnown.ordered(books, coverage: coverage).map(\.id),
+                       ["high", "also-high", "low", "zero", "unscored", "no-words"])
+        XCTAssertEqual(WolneLekturySort.leastKnown.ordered(books, coverage: coverage).map(\.id),
+                       ["zero", "low", "high", "also-high", "unscored", "no-words"])
+    }
+
     func testDescriptionKeepsEditorialParagraphsAndOmitsTableOfContents() {
         let html = """
             <p>Page controls</p>

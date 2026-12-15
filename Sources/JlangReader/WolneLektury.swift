@@ -72,6 +72,26 @@ public struct WolneLekturyFilters: Equatable, Sendable {
     }
 }
 
+public enum WolneLekturySort: String, CaseIterable, Sendable {
+    case catalogOrder, mostKnown, leastKnown
+
+    public func ordered(
+        _ books: [WolneLekturyBook], coverage: [String: BookVocabularyCoverage]
+    ) -> [WolneLekturyBook] {
+        guard self != .catalogOrder, !coverage.isEmpty else { return books }
+        let scored = books.map { book in
+            (book: book, fraction: coverage[BookVocabularyCoverage.key(for: book)]?.fraction)
+        }
+        return scored.sorted { lhs, rhs in
+            switch (lhs.fraction, rhs.fraction) {
+            case let (left?, right?): self == .mostKnown ? left > right : left < right
+            case (_?, nil): true
+            default: false
+            }
+        }.map(\.book)
+    }
+}
+
 public struct WolneLekturyCatalog: Sendable {
     private struct IndexedBook: Sendable {
         let book: WolneLekturyBook
