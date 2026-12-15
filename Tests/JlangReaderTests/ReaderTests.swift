@@ -429,6 +429,24 @@ final class ReaderTests: XCTestCase {
 }
 
 extension ReaderTests {
+    func testReadingTimeRemainingUsesWordsFromCurrentSentenceThroughEndOfBook() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LibraryStore(directory: directory.appendingPathComponent("library"))
+        let session = try await store.importBook(from: writeBook(to: directory))
+        let index = try ReadingWordIndex(book: session.book)
+        let pace = ReadingPace(words: 60, seconds: 30)
+
+        let first = try XCTUnwrap(index.timeRemaining(from: ReadingPosition(sentence: 1), at: pace))
+        XCTAssertEqual(first.chapter, 3.5)
+        XCTAssertEqual(first.book, 5)
+        let last = try XCTUnwrap(index.timeRemaining(from: ReadingPosition(chapter: 1, sentence: 1), at: pace))
+        XCTAssertEqual(last.chapter, 0.5)
+        XCTAssertEqual(last.book, 0.5)
+        XCTAssertNil(index.timeRemaining(from: ReadingPosition(chapter: 1, sentence: 2), at: pace))
+        XCTAssertNil(index.timeRemaining(from: ReadingPosition(), at: ReadingPace(words: 10, seconds: 5)))
+    }
+
     func testReadingActivitySurvivesRelaunchWithoutCountingBookmarksOrRetries() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -457,6 +475,14 @@ extension ReaderTests {
         XCTAssertEqual(stats.totals.readingPace, ReadingPace(words: 7, seconds: 30))
         XCTAssertEqual(stats.totals.readingPace.wordsPerMinute, 14)
         XCTAssertEqual(stats.currentStreak, 1)
+
+        let later = try XCTUnwrap(calendar.date(byAdding: .day, value: 31, to: day))
+        let historicalPace = try await reopened.readingPace(on: later)
+        XCTAssertEqual(historicalPace, ReadingPace(words: 7, seconds: 30))
+        _ = try await reopened.move(to: ReadingPosition(), on: later)
+        _ = try await reopened.move(to: target, passing: 0..<2, readingSeconds: 40, on: later)
+        let recentPace = try await reopened.readingPace(on: later)
+        XCTAssertEqual(recentPace, ReadingPace(words: 4, seconds: 40))
     }
 
     func testBookVocabularyCoverageCountsOccurrencesAndRefreshesPersistedResults() async throws {

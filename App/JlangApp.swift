@@ -37,6 +37,7 @@ final class ReaderModel {
     private(set) var vocabularyRevision = 0
     private(set) var bookVocabularyCoverage: [String: BookVocabularyCoverage] = [:]
     private(set) var studyProgress = DailyStudyProgress()
+    private(set) var readingPace = ReadingPace()
     private(set) var currentStreak: Int?
     private(set) var studyDayEnd = StudyDayEnd.midnight
     private(set) var latestStudyDate = Calendar.autoupdatingCurrent.startOfDay(for: .now)
@@ -63,6 +64,7 @@ final class ReaderModel {
             session = try await store.resume()
             _ = try await store.enableActiveStudy()
             studyDayEnd = try await store.studyDayEnd()
+            readingPace = try await store.readingPace()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -138,6 +140,7 @@ final class ReaderModel {
         }
         await update {
             session = try await store.move(to: position, passing: sentences, readingSeconds: readingSeconds)
+            if readingSeconds != nil { readingPace = try await store.readingPace() }
         }
         if let chapterPlayback, !chapterPlayback.isPaused {
             if session?.entry.position == position {
@@ -153,7 +156,10 @@ final class ReaderModel {
         let readingSeconds = completedReadingTime()
         defer { beginReadingMeasurement(idleLimit: readingIdleLimit) }
         stopChapterListening()
-        await update { session = try await store.finish(passing: sentences, readingSeconds: readingSeconds) }
+        await update {
+            session = try await store.finish(passing: sentences, readingSeconds: readingSeconds)
+            if readingSeconds != nil { readingPace = try await store.readingPace() }
+        }
     }
 
     func close() async {
@@ -479,6 +485,7 @@ private struct ReaderRoot: View {
                     chapterAudioState: model.chapterAudioState,
                     toggleChapterListening: model.toggleChapterListening,
                     studyProgress: ReadingStudyProgress(model: model),
+                    readingPace: model.readingPace,
                     isBusy: model.isBusy,
                     showLibrary: { Task { await model.close() } },
                     showInfo: { infoBook = session.entry },

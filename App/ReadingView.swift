@@ -7,6 +7,7 @@ struct ReadingView: View {
     let chapterAudioState: ChapterAudioState
     let toggleChapterListening: () -> Void
     let studyProgress: ReadingStudyProgress
+    let readingPace: ReadingPace
     let isBusy: Bool
     let showLibrary: () -> Void
     let showInfo: () -> Void
@@ -25,6 +26,7 @@ struct ReadingView: View {
     @State private var lookupError: String?
     @State private var popupFrame: CGRect?
     @State private var isHolding = false
+    @State private var readingWordIndex: ReadingWordIndex?
     private var preferences = ReaderPreferences()
 
     private var position: ReadingPosition { session.entry.position }
@@ -73,6 +75,7 @@ struct ReadingView: View {
                 ReadingTouchSurface(popout: selectedWord == nil ? nil : popupFrame, hold: setHold, dismissWord: dismissWord)
                     .allowsHitTesting(false)
             }
+            timeRemaining
         }
         .sheet(isPresented: $showsContents) {
             contents
@@ -87,12 +90,55 @@ struct ReadingView: View {
                 if selectedWord?.id == word.id { lookupError = error.localizedDescription }
             }
         }
+        .task(id: session.entry.id) {
+            readingWordIndex = nil
+            let book = session.book
+            let worker = Task.detached(priority: .utility) { try ReadingWordIndex(book: book) }
+            let index = await withTaskCancellationHandler {
+                try? await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            if !Task.isCancelled { readingWordIndex = index }
+        }
         .onChange(of: position) { _, _ in
             speech.stop(.sentence)
             dismissWord()
         }
         .onChange(of: mode) { _, _ in dismissWord() }
         .overlay { wordPopout }
+    }
+
+    private var timeRemaining: some View {
+        Group {
+            if session.entry.finishedAt != nil, session.book.position(after: position) == nil {
+                Text("Book finished")
+            } else if let estimate = readingWordIndex?.timeRemaining(from: position, at: readingPace) {
+                let chapter = remainingDuration(estimate.chapter)
+                let book = remainingDuration(estimate.book)
+                Text("Chapter \(chapter) · Book \(book) left")
+                    .accessibilityLabel("Time left in chapter \(chapter). Time left in book \(book).")
+            } else if readingWordIndex != nil {
+                Text("Time left appears after more timed reading")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(Paper.secondary)
+        .monospacedDigit()
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity)
+        .background(Paper.surface)
+        .accessibilityIdentifier("readerTimeRemaining")
+    }
+
+    private func remainingDuration(_ seconds: TimeInterval) -> String {
+        guard seconds >= 60 else { return seconds > 0 ? "Under 1 min" : "0 min" }
+        let minutes = (seconds / 60).rounded(.up)
+        return Duration.seconds(minutes * 60).formatted(
+            .units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2)
+        )
     }
 
     private var wordPopout: some View {

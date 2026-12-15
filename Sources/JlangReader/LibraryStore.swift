@@ -751,6 +751,21 @@ public actor LibraryStore {
         return try todayStudyProgress(on: today)
     }
 
+    public func readingPace(on date: Date = .now) throws -> ReadingPace {
+        let endOfStudyDay = try studyDayEnd()
+        let today = endOfStudyDay.studyDate(containing: date, calendar: calendar)
+        let start = calendar.date(byAdding: .day, value: -29, to: today) ?? today
+        let recentDays = calendar.studyDay(for: start)...calendar.studyDay(for: today)
+        var recent = ReadingPace()
+        var history = ReadingPace()
+        for (day, activity) in try loadCatalog().readingActivity ?? [:] {
+            guard day <= recentDays.upperBound, let pace = activity.pace else { continue }
+            history.add(pace)
+            if recentDays.contains(day) { recent.add(pace) }
+        }
+        return recent.seconds >= ReadingTimeEstimate.minimumPaceSeconds ? recent : history
+    }
+
     public func statistics(
         for period: StudyPeriod, containing date: Date, today: Date = .now
     ) throws -> StudyStatistics {
