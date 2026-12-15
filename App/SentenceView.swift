@@ -55,27 +55,34 @@ struct PaginatedReadingView: View {
             VStack(spacing: 0) {
                 GeometryReader { bodyGeometry in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            TappableReadingText(
-                                sentences: chapter.sentences[range],
-                                startingParagraphs: Set(chapter.paragraphStarts),
-                                typography: typography,
-                                highlightsUnknownWords: highlightsUnknownWords,
-                                wordMarks: wordMarks,
-                                glosses: glosses,
-                                selectedWord: selectedWord,
-                                openWord: openWord
-                            )
-                            .accessibilityIdentifier(showsPage ? "currentPage" : "currentSentence")
-
+                        let source = TappableReadingText(
+                            sentences: chapter.sentences[range],
+                            startingParagraphs: Set(chapter.paragraphStarts),
+                            typography: typography,
+                            highlightsUnknownWords: highlightsUnknownWords,
+                            wordMarks: wordMarks,
+                            glosses: glosses,
+                            selectedWord: selectedWord,
+                            openWord: openWord
+                        )
+                        .accessibilityIdentifier(showsPage ? "currentPage" : "currentSentence")
+                        let viewportHeight = max(0, bodyGeometry.size.height - 32)
+                        Group {
                             if toggleTranslation != nil {
-                                translationSlot(translation)
+                                SentenceTextLayout(
+                                    viewportHeight: viewportHeight,
+                                    reservedTranslationHeight: translationHeight
+                                ) {
+                                    source
+                                    translationSlot(translation)
+                                }
+                            } else {
+                                source.frame(minHeight: viewportHeight, alignment: showsPage ? .top : .center)
                             }
                         }
                         .frame(width: width)
                         .padding(.vertical, 16)
-                        .frame(maxWidth: .infinity, minHeight: bodyGeometry.size.height,
-                               alignment: showsPage ? .top : .center)
+                        .frame(maxWidth: .infinity)
                     }
                     .id(range.lowerBound)
                     .scrollBounceBehavior(.basedOnSize)
@@ -163,18 +170,12 @@ struct PaginatedReadingView: View {
     }
 
     private func translationSlot(_ panel: TranslationPanel) -> some View {
-        ScrollView {
-            if let text = panel.message {
-                Text(text)
-                    .font(.system(.body, design: .serif))
-                    .foregroundStyle(Paper.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("sentenceTranslation")
-            }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: translationHeight)
-        .accessibilityHidden(panel == .hidden)
+        Text(panel.message ?? "")
+            .font(.system(.body, design: .serif))
+            .foregroundStyle(Paper.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("sentenceTranslation")
+            .accessibilityHidden(panel == .hidden)
     }
 
     private func prefetchRange(
@@ -243,6 +244,42 @@ struct PaginatedReadingView: View {
     private struct Pagination {
         let metric: PageMetric
         let ranges: [Range<Int>]
+    }
+}
+
+private struct SentenceTextLayout: Layout {
+    var viewportHeight: CGFloat
+    var reservedTranslationHeight: CGFloat
+
+    private let spacing: CGFloat = 16
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        let textProposal = ProposedViewSize(width: width, height: nil)
+        let sourceHeight = subviews[0].sizeThatFits(textProposal).height
+        let translationHeight = subviews[1].sizeThatFits(textProposal).height
+        let end = translationOffset(after: sourceHeight) + translationHeight
+        return CGSize(width: width, height: max(viewportHeight, end))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let textProposal = ProposedViewSize(width: bounds.width, height: nil)
+        let sourceHeight = subviews[0].sizeThatFits(textProposal).height
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + topInset(for: sourceHeight)),
+                          anchor: .topLeading, proposal: textProposal)
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY + translationOffset(after: sourceHeight)),
+            anchor: .topLeading, proposal: textProposal
+        )
+    }
+
+    private func topInset(for sourceHeight: CGFloat) -> CGFloat {
+        // Center using the reserved space so revealing a translation keeps the sentence in place.
+        return max(0, (viewportHeight - sourceHeight - spacing - reservedTranslationHeight) / 2)
+    }
+
+    private func translationOffset(after sourceHeight: CGFloat) -> CGFloat {
+        topInset(for: sourceHeight) + sourceHeight + spacing
     }
 }
 
