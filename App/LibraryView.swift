@@ -48,12 +48,13 @@ struct LibraryView: View {
     }
 
     private var headerActions: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 8) {
             headerButton("Stats", icon: "chart.bar.xaxis", action: showStats)
                 .accessibilityIdentifier("openStats")
             headerButton("Settings", icon: "gearshape", action: showSettings)
                 .accessibilityIdentifier("openSettings")
-            importButton
+            headerButton("Import EPUB", icon: "square.and.arrow.down", action: showImport)
+                .accessibilityIdentifier("openImport")
         }
     }
 
@@ -74,19 +75,6 @@ struct LibraryView: View {
         Text("Library")
             .font(.system(.largeTitle, design: .serif).weight(.regular))
             .accessibilityAddTraits(.isHeader)
-    }
-
-    private var importButton: some View {
-        Button(action: showImport) {
-            Label("Import EPUB", systemImage: "plus")
-                .font(.subheadline.weight(.semibold))
-                .padding(.vertical, 11)
-                .padding(.horizontal, 12)
-                .foregroundStyle(Paper.accentInk)
-                .background(Paper.accent, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("openImport")
     }
 
     private var emptyLibrary: some View {

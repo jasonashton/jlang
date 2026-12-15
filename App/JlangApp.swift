@@ -134,7 +134,7 @@ final class ReaderModel {
 
 private struct ReaderRoot: View {
     @Bindable var model: ReaderModel
-    @AppStorage("appAppearance") private var appearance = AppAppearance.system
+    @AppStorage("appAppearance") private var appearance = AppAppearance.dark
     @State private var showsImport = false
     @State private var showsStats = false
     @State private var showsSettings = false
