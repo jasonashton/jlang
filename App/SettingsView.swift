@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import JlangReader
 
@@ -120,6 +121,8 @@ struct SettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage("readingMode") private var readingMode = ReaderMode.sentence
+    @AppStorage(PolishSpeech.voiceKey) private var voiceIdentifier = ""
+    @AppStorage(PolishSpeech.speedKey) private var speechSpeed = SpeechSpeed.normal
     @State private var previewMode = ReaderMode.sentence
     private var preferences = ReaderPreferences()
 
@@ -173,6 +176,40 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Paper.surface)
 
+                Section {
+                    Picker("Voice", selection: $voiceIdentifier) {
+                        Text("Automatic · best available").tag("")
+                        ForEach(model.speech.voices, id: \.identifier) { voice in
+                            Text(PolishSpeech.label(for: voice)).tag(voice.identifier)
+                        }
+                        if !voiceIdentifier.isEmpty && !model.speech.voices.contains(where: { $0.identifier == voiceIdentifier }) {
+                            Text("Saved voice unavailable").tag(voiceIdentifier)
+                        }
+                    }
+                    .accessibilityIdentifier("polishSpeechVoice")
+
+                    Picker("Playback speed", selection: $speechSpeed) {
+                        ForEach(SpeechSpeed.allCases, id: \.self) { speed in
+                            Text(speed.rawValue).tag(speed)
+                        }
+                    }
+                    .accessibilityIdentifier("polishSpeechSpeed")
+
+                    SpeechPlaybackButton(
+                        speech: model.speech,
+                        target: .preview,
+                        text: "Gdy słońce zaszło, ścieżkę oświetlił księżyc.",
+                        title: "Preview voice",
+                        showsTitle: true
+                    )
+                    .accessibilityIdentifier("previewPolishSpeech")
+                } header: {
+                    Text("Polish audio")
+                } footer: {
+                    Text("Automatic uses the highest quality available. Download more Polish voices in iPhone Settings → Accessibility → Read & Speak → Voices.")
+                }
+                .listRowBackground(Paper.surface)
+
                 Section("Text size and preview") {
                     Picker("Preview mode", selection: $previewMode) {
                         ForEach(ReaderMode.allCases, id: \.self) { mode in
@@ -217,6 +254,9 @@ struct SettingsView: View {
             }
         }
         .onAppear { previewMode = readingMode }
+        .task { model.speech.refreshVoices() }
+        .onChange(of: voiceIdentifier) { _, _ in model.speech.stop(.preview) }
+        .onChange(of: speechSpeed) { _, _ in model.speech.stop(.preview) }
     }
 
     private var sample: some View {

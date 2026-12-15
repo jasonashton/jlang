@@ -4,6 +4,7 @@ import Translation
 
 struct PaginatedReadingView: View {
     let book: Book
+    let speech: PolishSpeech
     let position: ReadingPosition
     let showsPage: Bool
     let isBusy: Bool
@@ -42,7 +43,7 @@ struct PaginatedReadingView: View {
         GeometryReader { geometry in
             let width = max(1, min(620, geometry.size.width - 48))
             let lastChapter = position.chapter + 1 == book.chapters.count
-            let footerHeight = toggleTranslation != nil || (lastChapter && !isFinished)
+            let footerHeight = !showsPage || (lastChapter && !isFinished)
                 ? max(44, pageFooterHeight) : pageFooterHeight
             let textHeight = max(1, geometry.size.height - footerHeight - 32)
             let metric = PageMetric(chapter: position.chapter, width: width, height: textHeight, typography: typography)
@@ -86,7 +87,7 @@ struct PaginatedReadingView: View {
                     Text(progress(pageIndex: pageIndex, pages: pages))
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(Paper.secondary)
-                        .frame(maxWidth: .infinity, alignment: toggleTranslation != nil || canFinish ? .leading : .center)
+                        .frame(maxWidth: .infinity, alignment: !showsPage || canFinish ? .leading : .center)
                         .accessibilityIdentifier(showsPage ? "pagePosition" : "sentencePosition")
                         .accessibilityAdjustableAction { direction in
                             switch direction {
@@ -105,6 +106,17 @@ struct PaginatedReadingView: View {
                         .disabled(isBusy)
                     }
 
+                    if !showsPage {
+                        SpeechPlaybackButton(
+                            speech: speech,
+                            target: .sentence,
+                            text: chapter.sentences[position.sentence],
+                            title: "Speak sentence",
+                            onInteraction: studyInteraction
+                        )
+                        .accessibilityIdentifier("speakSentence")
+                    }
+
                     if let toggleTranslation {
                         Button {
                             studyInteraction()
@@ -115,7 +127,6 @@ struct PaginatedReadingView: View {
                         .disabled(translation == .working)
                         .accessibilityIdentifier("translateSentence")
                     }
-
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Paper.accent)

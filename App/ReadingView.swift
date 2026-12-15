@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ReadingView: View {
     let session: ReadingSession
+    let speech: PolishSpeech
     let studyProgress: ReadingStudyProgress
     let isBusy: Bool
     let showLibrary: () -> Void
@@ -42,6 +43,7 @@ struct ReadingView: View {
                 if mode != .chapter {
                     PaginatedReadingView(
                         book: session.book,
+                        speech: speech,
                         position: position,
                         showsPage: mode == .page,
                         isBusy: isBusy,
@@ -81,7 +83,10 @@ struct ReadingView: View {
                 if selectedWord?.id == word.id { lookupError = error.localizedDescription }
             }
         }
-        .onChange(of: position) { _, _ in dismissWord() }
+        .onChange(of: position) { _, _ in
+            speech.stop(.sentence)
+            dismissWord()
+        }
         .onChange(of: mode) { _, _ in dismissWord() }
         .overlay { wordPopout }
     }
@@ -93,8 +98,10 @@ struct ReadingView: View {
                 WordPopoutLayout(anchor: word.anchor.offsetBy(dx: -bounds.minX, dy: -bounds.minY)) {
                     WordCardView(
                         word: word,
+                        speech: speech,
                         lookup: vocabulary[WordForms.key(for: word.form)],
                         lookupError: lookupError,
+                        studyInteraction: studyInteraction,
                         save: save,
                         close: { if selectedWord?.id == word.id { dismissWord() } }
                     )

@@ -16,6 +16,7 @@ struct JlangApp: App {
 @MainActor
 final class ReaderModel {
     private let store: LibraryStore
+    let speech = PolishSpeech()
     var books: [LibraryBook] = []
     var session: ReadingSession?
     var isReady = false
@@ -226,6 +227,7 @@ private struct ReaderRoot: View {
             if let session = model.session {
                 ReadingView(
                     session: session,
+                    speech: model.speech,
                     studyProgress: ReadingStudyProgress(model: model),
                     isBusy: model.isBusy,
                     showLibrary: { Task { await model.close() } },
@@ -295,6 +297,14 @@ private struct ReaderRoot: View {
         }
         .onChange(of: studyContext, initial: true) { _, context in
             model.beginStudy(idleLimit: context.map { $0.mode == .page ? 300 : 60 })
+            if context == nil { model.speech.stop() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                if showsSettings || !model.speech.voices.isEmpty { model.speech.refreshVoices() }
+            } else {
+                model.speech.stop()
+            }
         }
         .preferredColorScheme(appearance.colorScheme)
     }

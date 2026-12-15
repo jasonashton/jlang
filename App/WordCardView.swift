@@ -372,8 +372,10 @@ private final class GlossLayoutManager: NSLayoutManager {
 
 struct WordCardView: View {
     let word: ReaderWord
+    let speech: PolishSpeech
     let lookup: ReadingVocabulary?
     let lookupError: String?
+    let studyInteraction: () -> Void
     let save: (WordCard, String) async throws -> Void
     let close: () -> Void
 
@@ -393,6 +395,15 @@ struct WordCardView: View {
                     .font(.system(.headline, design: .serif))
                     .accessibilityIdentifier("wordCardForm")
                 Spacer(minLength: 8)
+                SpeechPlaybackButton(
+                    speech: speech,
+                    target: .word(word.id),
+                    text: word.form,
+                    title: "Speak word",
+                    onInteraction: studyInteraction
+                )
+                .foregroundStyle(Paper.accent)
+                .accessibilityIdentifier("speakWord")
                 if let card {
                     Button {
                         draft = card.meaning
