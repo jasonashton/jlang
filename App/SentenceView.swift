@@ -2,6 +2,17 @@ import JlangReader
 import SwiftUI
 import Translation
 
+struct SelectedWordGloss: PreferenceKey, Equatable {
+    let id: UUID
+    let text: String
+
+    static var defaultValue: SelectedWordGloss? { nil }
+
+    static func reduce(value: inout SelectedWordGloss?, nextValue: () -> SelectedWordGloss?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct PaginatedReadingView: View {
     let book: Book
     let speech: PolishSpeech
@@ -35,8 +46,9 @@ struct PaginatedReadingView: View {
 
     var body: some View {
         if !showsPage, #available(iOS 18.0, *) {
-            SentenceTranslator(sentence: chapter.sentences[position.sentence]) { panel, toggle in
-                reader(translation: panel, toggleTranslation: toggle)
+            SentenceTranslator(sentence: chapter.sentences[position.sentence]) { panel, aligned, toggle in
+                reader(translation: panel, alignedGlosses: aligned, toggleTranslation: toggle)
+                    .preference(key: SelectedWordGloss.self, value: selectedGloss(in: aligned))
             }
             .id(position)
         } else {
@@ -44,8 +56,17 @@ struct PaginatedReadingView: View {
         }
     }
 
+    private func selectedGloss(in aligned: [Int: String]) -> SelectedWordGloss? {
+        guard let word = selectedWord, !aligned.isEmpty,
+              word.sentence == chapter.sentences[position.sentence],
+              let index = WordForms.ranges(in: word.sentence).firstIndex(where: {
+                  NSRange($0, in: word.sentence) == word.range
+              }), let text = aligned[index] else { return nil }
+        return SelectedWordGloss(id: word.id, text: text)
+    }
+
     private func reader(
-        translation: TranslationPanel, toggleTranslation: (() -> Void)?
+        translation: TranslationPanel, alignedGlosses: [Int: String] = [:], toggleTranslation: (() -> Void)?
     ) -> some View {
         GeometryReader { geometry in
             let width = max(1, min(620, geometry.size.width - 48))
@@ -68,6 +89,7 @@ struct PaginatedReadingView: View {
                             highlightsUnknownWords: highlightsUnknownWords,
                             wordMarks: wordMarks,
                             glosses: glosses,
+                            alignedGlosses: alignedGlosses,
                             selectedWord: selectedWord,
                             openWord: openWord
                         )
@@ -386,21 +408,37 @@ private enum TranslationPanel: Equatable {
 @available(iOS 18.0, *)
 private struct SentenceTranslator<Content: View>: View {
     let sentence: String
-    @ViewBuilder let content: (TranslationPanel, @escaping () -> Void) -> Content
+    @ViewBuilder let content: (TranslationPanel, [Int: String], @escaping () -> Void) -> Content
 
     @State private var panel = TranslationPanel.hidden
     @State private var cached: String?
+    @State private var alignedGlosses: [Int: String] = [:]
     @State private var configuration: TranslationSession.Configuration?
 
     private let source = Locale.Language(identifier: "pl")
     private let target = Locale.Language(identifier: "en")
 
     var body: some View {
-        content(panel, toggle)
+        content(panel, alignedGlosses, toggle)
+            .task(id: panel) {
+                #if !targetEnvironment(simulator)
+                guard #available(iOS 26.4, *), panel == .hidden, cached == nil else { return }
+                // Installed-only sessions cannot prompt for language downloads while reading.
+                let session = TranslationSession(installedSource: source, target: target)
+                if let result = try? await translateAligned(using: session), !Task.isCancelled {
+                    cached = result
+                }
+                #endif
+            }
             .translationTask(configuration) { session in
                 guard panel == .working else { return }
                 do {
-                    let result = try await session.translate(sentence).targetText
+                    let result: String
+                    if #available(iOS 26.4, *) {
+                        result = try await translateAligned(using: session)
+                    } else {
+                        result = try await session.translate(sentence).targetText
+                    }
                     guard !Task.isCancelled else { return }
                     cached = result
                     panel = .result(result)
@@ -415,6 +453,17 @@ private struct SentenceTranslator<Content: View>: View {
                     }
                 }
             }
+    }
+
+    @available(iOS 26.4, *)
+    private func translateAligned(using session: TranslationSession) async throws -> String {
+        let alignment = SentenceAlignment(sentence)
+        let response = try await session.translate(alignment.source)
+        try Task.checkCancellation()
+        if let translation = response.attributedTargetText {
+            alignedGlosses = alignment.glosses(in: translation)
+        }
+        return response.targetText
     }
 
     private func toggle() {

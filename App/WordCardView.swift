@@ -93,6 +93,7 @@ struct TappableReadingText: UIViewRepresentable {
     var highlightsUnknownWords = true
     var wordMarks: [String: WordMark] = [:]
     var glosses: [String: ReadingVocabulary] = [:]
+    var alignedGlosses: [Int: String] = [:]
     var selectedWord: ReaderWord?
     let openWord: (ReaderWord) -> Void
 
@@ -175,7 +176,8 @@ struct TappableReadingText: UIViewRepresentable {
 
         let layout = view.layoutManager as? ReaderLayoutManager
         layout?.selectWord(selectedWord?.textViewID == view.id ? selectedWord?.range : nil)
-        if textChanged || coordinator.glosses != glosses {
+        if textChanged || coordinator.glosses != glosses || coordinator.alignedGlosses != alignedGlosses {
+            coordinator.alignedGlosses = alignedGlosses
             coordinator.glosses = glosses
             layout?.showGlosses(glosses.isEmpty ? [] : previewGlosses())
         }
@@ -198,7 +200,9 @@ struct TappableReadingText: UIViewRepresentable {
                     let right = words[max(neighbor, index)]
                     return sentence[left.upperBound..<right.lowerBound].allSatisfy(\.isWhitespace)
                 }
-                if let gloss = vocabulary.wordGloss(for: form, hasAdjacentReflexivePronoun: reflexive) {
+                if let gloss = vocabulary.wordGloss(
+                    for: form, hasAdjacentReflexivePronoun: reflexive, alignedGloss: alignedGlosses[index]
+                ) {
                     var location = NSRange(range, in: sentence)
                     location.location += sentenceOffset
                     replacements.append(.init(characters: location, text: gloss))
@@ -235,6 +239,7 @@ struct TappableReadingText: UIViewRepresentable {
         var words: [WordRun] = []
         var wordMarks: [String: WordMark] = [:]
         var glosses: [String: ReadingVocabulary] = [:]
+        var alignedGlosses: [Int: String] = [:]
         var defaultMark = WordMark.unknown
     }
 }
@@ -441,6 +446,7 @@ struct WordCardView: View {
     let speech: PolishSpeech
     let lookup: ReadingVocabulary?
     let lookupError: String?
+    let contextualMeaning: String?
     let studyInteraction: () -> Void
     let save: (WordCard) async throws -> Void
     let close: () -> Void
@@ -511,6 +517,15 @@ struct WordCardView: View {
                         }
                     }
                     .font(.caption2)
+                } else if let contextualMeaning {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("In this sentence")
+                            .font(.caption2)
+                            .foregroundStyle(Paper.secondary)
+                        Text(contextualMeaning)
+                            .font(.subheadline)
+                            .accessibilityIdentifier("wordCardContextualMeaning")
+                    }
                 } else {
                     Text("No dictionary meaning found.")
                         .font(.subheadline)

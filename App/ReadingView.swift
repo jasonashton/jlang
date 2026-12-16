@@ -23,6 +23,7 @@ struct ReadingView: View {
     @State private var contentsQuery = ""
     @State private var contentsMatches: [ReadingPosition] = []
     @State private var selectedWord: ReaderWord?
+    @State private var selectedGloss: SelectedWordGloss?
     @State private var vocabulary: [String: ReadingVocabulary] = [:]
     @State private var lookupError: String?
     @State private var popupFrame: CGRect?
@@ -89,6 +90,7 @@ struct ReadingView: View {
                         prepare: prepare
                     )
                     .id(mode)
+                    .onPreferenceChange(SelectedWordGloss.self) { selectedGloss = $0 }
                 } else {
                     chapterText
                     chapterNavigation
@@ -204,6 +206,7 @@ struct ReadingView: View {
                         speech: speech,
                         lookup: vocabulary[WordForms.key(for: word.form)],
                         lookupError: lookupError,
+                        contextualMeaning: selectedGloss?.id == word.id ? selectedGloss?.text : nil,
                         studyInteraction: studyInteraction,
                         save: { try await save($0, for: word) },
                         close: { if selectedWord?.id == word.id { dismissWord() } }

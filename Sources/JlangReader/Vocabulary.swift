@@ -73,11 +73,14 @@ public struct ReadingVocabulary: Equatable, Sendable {
         self.meanings = meanings
     }
 
-    public func wordGloss(for form: String, hasAdjacentReflexivePronoun: Bool = false) -> String? {
+    public func wordGloss(
+        for form: String, hasAdjacentReflexivePronoun: Bool = false, alignedGloss: String? = nil
+    ) -> String? {
         guard card.status != .learned, card.status != .ignored else { return nil }
         let saved = card.meaning.split(whereSeparator: \.isNewline).first?
             .split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         if !saved.isEmpty { return saved }
+        if meanings.isEmpty { return alignedGloss }
         guard meanings.allSatisfy(\.allowsInlineGloss) else { return nil }
 
         let commonWords = meanings.filter { $0.partOfSpeech != "name" }
@@ -86,12 +89,25 @@ public struct ReadingVocabulary: Equatable, Sendable {
             let reflexive = Set(entries.compactMap { entry in
                 entry.reflexiveGloss.flatMap { Self.shortGloss($0[...], partOfSpeech: entry.partOfSpeech) }
             })
-            if !reflexive.isEmpty { return reflexive.count == 1 ? reflexive.first : nil }
+            if !reflexive.isEmpty { return reflexive.count == 1 ? reflexive.first : alignedGloss }
         }
-        let candidates = Set(entries.compactMap { entry in
-            entry.gloss.split(separator: "\n").first.flatMap { Self.shortGloss($0, partOfSpeech: entry.partOfSpeech) }
-        })
-        return candidates.count == 1 ? candidates.first : nil
+        // The dictionary also indexes adverbs under their related adjectives.
+        // Use the standalone adverb when only adjective forms compete with it.
+        let key = WordForms.key(for: form)
+        if entries.count > 1, let adverb = entries.first(where: { $0.partOfSpeech == "adv" }),
+           entries.allSatisfy({
+               $0.id == adverb.id || ($0.partOfSpeech == "adj" && WordForms.key(for: $0.headword) != key)
+           }),
+           adverb.headword.compare(form, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame,
+           let gloss = Self.firstGloss(adverb) {
+            return gloss
+        }
+        let candidates = Set(entries.compactMap(Self.firstGloss))
+        return candidates.count > 1 ? alignedGloss : candidates.first
+    }
+
+    private static func firstGloss(_ entry: DictionaryMeaning) -> String? {
+        entry.gloss.split(separator: "\n").first.flatMap { shortGloss($0, partOfSpeech: entry.partOfSpeech) }
     }
 
     private static func shortGloss(_ sense: Substring, partOfSpeech: String) -> String? {
