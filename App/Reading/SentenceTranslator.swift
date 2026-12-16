@@ -34,12 +34,14 @@ struct PreparedTranslation {
 
 @available(iOS 18.0, *)
 struct SentenceTranslator<Content: View>: View {
+    @Environment(LibraryModel.self) private var library
     let sentence: String
     let next: String?
     @Binding var prefetched: PreparedTranslation?
     let vocabulary: [String: ReadingVocabulary]
     @ViewBuilder let content: (TranslationPanel, [Int: String], @escaping () -> Void) -> Content
 
+    @State private var origin: UUID?
     @State private var panel = TranslationPanel.hidden
     @State private var cached: PreparedTranslation?
     @State private var configuration: TranslationSession.Configuration?
@@ -52,6 +54,21 @@ struct SentenceTranslator<Content: View>: View {
             SentenceAlignment.supplement($0.aligned, sentence: sentence, translation: $0.text, vocabulary: vocabulary)
         } ?? [:]
         content(panel, preview, toggle)
+            .onChange(of: panel) { _, new in
+                let state: String
+                switch new {
+                case .hidden: state = "hidden"
+                case .working: state = "loading"
+                case .result: state = "visible"
+                case .failed: state = "failed"
+                }
+                library.telemetry.recorder.record(.translation(state: state), visit: origin)
+            }
+            .onDisappear {
+                if panel == .working {
+                    library.telemetry.recorder.record(.translation(state: "cancelled"), visit: origin)
+                }
+            }
             .task(id: panel) {
                 #if !targetEnvironment(simulator)
                 guard #available(iOS 26.4, *), panel == .hidden, cached == nil else { return }
@@ -112,6 +129,8 @@ struct SentenceTranslator<Content: View>: View {
         case .working:
             return
         case .hidden, .failed:
+            origin = library.telemetry.reading
+            library.telemetry.log(.translation(state: cached == nil ? "requested" : "cached"))
             if let cached {
                 panel = .result(cached.text)
                 return

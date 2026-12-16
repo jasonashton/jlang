@@ -47,6 +47,13 @@ enum PolishVoiceProvider: String, CaseIterable {
 @MainActor
 @Observable
 final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
+    let telemetry: LearningTelemetry
+
+    init(telemetry: LearningTelemetry) {
+        self.telemetry = telemetry
+        super.init()
+    }
+
     enum Target: Equatable {
         case sentence
         case listeningSentence(ReaderMode, ReadingPosition)
@@ -106,19 +113,54 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    func play(_ target: Target, text: String, completion: ((Bool) -> Void)? = nil) {
+    @ObservationIgnored private var trace: (id: UUID, visit: UUID?)?
+
+    private func beginTrace(_ target: Target, automatic: Bool, provider: PolishVoiceProvider,
+                            voice: String?, speed: SpeechSpeed) {
+        let kind: String
+        switch target {
+        case .sentence: kind = "sentence"
+        case .listeningSentence: kind = "listening"
+        case .readingChapter: kind = "chapter"
+        case .word: kind = "word"
+        case .reviewWord: kind = "reviewWord"
+        case .reviewSentence: kind = "reviewSentence"
+        case .preview, .applePreview, .elevenLabsPreview: return
+        }
+        let id = UUID()
+        trace = (id, telemetry.visit)
+        telemetry.log(.playback(id: id, target: kind, automatic: automatic, provider: provider.rawValue,
+                                voice: voice.map { LearningEvent.key($0, salt: telemetry.recorder.salt) },
+                                speed: speed.rawValue))
+    }
+
+    private func audio(_ state: String) {
+        guard let trace else { return }
+        telemetry.recorder.record(.audio(id: trace.id, state: state), visit: trace.visit)
+    }
+
+    func play(_ target: Target, text: String, automatic: Bool = false, completion: ((Bool) -> Void)? = nil) {
         stop()
         failure = nil
         let defaults = UserDefaults.standard
         let speed = defaults.string(forKey: AppStorageKeys.polishSpeechSpeed).flatMap(SpeechSpeed.init(rawValue:)) ?? .normal
         let provider = defaults.string(forKey: AppStorageKeys.polishVoiceProvider).flatMap(PolishVoiceProvider.init(rawValue:)) ?? .apple
         if target == .elevenLabsPreview || (target != .applePreview && provider == .elevenLabs) {
+            beginTrace(target, automatic: automatic, provider: .elevenLabs,
+                       voice: defaults.string(forKey: AppStorageKeys.elevenLabsVoiceID), speed: speed)
             usesElevenLabs = true
             playing = target
             isLoading = true
             self.completion = completion
-            elevenLabs.play(text: text, speed: speed, onReady: { [weak self] in self?.isLoading = false }) { [weak self] result in
+            elevenLabs.play(text: text, speed: speed, onReady: { [weak self] playing in
+                self?.isLoading = false
+                self?.audio(playing ? "started" : "readyPaused")
+            }) { [weak self] result in
                 guard let self else { return }
+                switch result {
+                case .success: audio("completed")
+                case .failure: audio("failed")
+                }
                 let callback = clearPlayback()
                 switch result {
                 case .success:
@@ -133,7 +175,11 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
 
         if voices.isEmpty { refreshVoices() }
         let identifier = defaults.string(forKey: AppStorageKeys.polishSpeechVoice)
-        guard let voice = voices.first(where: { $0.identifier == identifier }) ?? voices.first else {
+        let selected = voices.first(where: { $0.identifier == identifier }) ?? voices.first
+        beginTrace(target, automatic: automatic, provider: .apple, voice: selected?.identifier, speed: speed)
+        guard let voice = selected else {
+            audio("missingVoice")
+            trace = nil
             failure = (target, "Download a Polish voice in iPhone Settings under Accessibility → Read & Speak → Voices.")
             completion?(false)
             return
@@ -151,22 +197,29 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         guard playing == target else { return false }
         if usesElevenLabs {
             elevenLabs.pause()
+            audio("paused")
             return true
         }
-        return synthesizer.pauseSpeaking(at: .immediate)
+        let paused = synthesizer.pauseSpeaking(at: .immediate)
+        if paused { audio("paused") }
+        return paused
     }
 
     func resume(_ target: Target) -> Bool {
         guard playing == target else { return false }
         if usesElevenLabs {
             elevenLabs.resume()
+            audio("resumed")
             return true
         }
-        return synthesizer.continueSpeaking()
+        let resumed = synthesizer.continueSpeaking()
+        if resumed { audio("resumed") }
+        return resumed
     }
 
     func stop(_ target: Target? = nil, reportsCancellation: Bool = true) {
         guard let playing, target == nil || playing == target else { return }
+        audio(reportsCancellation ? "stopped" : "interrupted")
         let wasElevenLabs = usesElevenLabs
         let callback = clearPlayback()
         if wasElevenLabs {
@@ -190,6 +243,14 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         if failure?.target == target { failure = nil }
     }
 
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in
+            guard let self, utteranceID == id else { return }
+            audio("started")
+        }
+    }
+
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         endPlayback(ObjectIdentifier(utterance), finished: true)
     }
@@ -199,6 +260,7 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func clearPlayback() -> ((Bool) -> Void)? {
+        trace = nil
         let callback = completion
         completion = nil
         playing = nil
@@ -211,6 +273,7 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
     private nonisolated func endPlayback(_ id: ObjectIdentifier, finished: Bool) {
         Task { @MainActor [weak self] in
             guard let self, utteranceID == id else { return }
+            audio(finished ? "completed" : "cancelled")
             clearPlayback()?(finished)
         }
     }

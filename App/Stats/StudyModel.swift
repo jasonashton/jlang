@@ -19,7 +19,10 @@ final class StudyModel {
     @ObservationIgnored private var readingClock = StudyClock()
     @ObservationIgnored private var readingIdleLimit: TimeInterval?
 
-    init(store: LibraryStore) {
+    private let telemetry: LearningTelemetry
+
+    init(store: LibraryStore, telemetry: LearningTelemetry) {
+        self.telemetry = telemetry
         self.store = store
     }
 
@@ -88,11 +91,15 @@ final class StudyModel {
     }
 
     func studyInteraction(isLibrary: Bool) {
-        guard let interval = studyClock.interact(date: .now, uptime: ProcessInfo.processInfo.systemUptime) else { return }
+        guard let interval = studyClock.interact(date: .now, uptime: ProcessInfo.processInfo.systemUptime) else {
+            if let seconds = studyClock.discardedIdleSeconds { telemetry.log(.idle(seconds: seconds)) }
+            return
+        }
         recordStudy(interval, isLibrary: isLibrary)
     }
 
     func recordStudy(_ interval: DateInterval, isLibrary: Bool) {
+        telemetry.log(.study(seconds: interval.duration))
         Task {
             do {
                 let progress = try await store.recordActiveStudy(interval)

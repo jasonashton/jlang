@@ -3,24 +3,39 @@ import SwiftUI
 
 @main
 struct JlangApp: App {
-    @State private var library = LibraryModel()
+    @State private var backups = BackupManager()
 
     var body: some Scene {
         WindowGroup {
-            ReaderRoot(library: library)
-                .environment(library)
-                .environment(library.study)
-                .environment(library.speech)
-                .environment(library.wolneLektury)
+            if let library = backups.library, backups.installation?.isRecovery == true {
+                NavigationStack { BackupView() }
+                    .environment(library)
+                    .environment(backups)
+            } else if let library = backups.library {
+                ReaderRoot(library: library)
+                    .environment(library)
+                    .environment(library.study)
+                    .environment(library.speech)
+                    .environment(library.wolneLektury)
+                    .environment(backups)
+                    .id(ObjectIdentifier(library))
+            } else {
+                ContentUnavailableView("Library unavailable", systemImage: "exclamationmark.triangle",
+                                       description: Text(backups.error ?? "Please reopen jlang."))
+            }
         }
     }
 }
 
 private struct ReaderRoot: View {
+    @Environment(BackupManager.self) private var backups
     @Bindable var library: LibraryModel
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AppStorageKeys.appAppearance) private var appearance = AppAppearance.dark
     @AppStorage(AppStorageKeys.readingMode) private var readingMode = ReaderMode.sentence
+    #if JLANG_FOLDER_BACKUPS
+    @State private var showBackupSetup = ProcessInfo.processInfo.environment["JLANG_BACKUP_SETUP"] == "1"
+    #endif
     @State private var showsImport = false
     @State private var showsWolneLektury = false
     @State private var showsStats = false
@@ -39,6 +54,9 @@ private struct ReaderRoot: View {
     }
 
     private var studyContext: StudyContext? {
+        #if JLANG_FOLDER_BACKUPS
+        if showBackupSetup { return nil }
+        #endif
         guard library.isReady, scenePhase == .active, !showsImport, !showsWolneLektury, !showsStats, !showsSettings, !showsContents,
               infoBook == nil, library.errorMessage == nil, let session = library.session else { return nil }
         return StudyContext(bookID: session.entry.id, mode: readingMode)
@@ -145,6 +163,22 @@ private struct ReaderRoot: View {
         }
         .errorAlert("jlang", message: $library.errorMessage)
         .task { await library.start() }
+        #if JLANG_FOLDER_BACKUPS
+        .sheet(isPresented: $showBackupSetup) {
+            NavigationStack {
+                BackupView()
+                    .toolbar { Button("Done") { showBackupSetup = false }.disabled(backups.busy) }
+            }
+            .preferredColorScheme(appearance.colorScheme)
+        }
+        #endif
+        .task(id: library.isReady && scenePhase == .active) {
+            guard library.isReady, scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await backups.automaticIfDue()
+                do { try await Task.sleep(for: .seconds(900)) } catch { break }
+            }
+        }
         .task(id: StudyDisplay(isLibrary: studyDisplayIsLibrary, dayEnd: study.studyDayEnd,
                                significantTimeChanges: significantTimeChanges)) {
             guard let studyDisplayIsLibrary else { return }
@@ -157,10 +191,18 @@ private struct ReaderRoot: View {
                 catch { break }
             }
         }
+        #if !JLANG_FOLDER_BACKUPS
+        .onReceive(NotificationCenter.default.publisher(for: .NSUbiquityIdentityDidChange)) { _ in
+            backups.accountChanged()
+        }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             significantTimeChanges += 1
         }
         .onChange(of: studyContext, initial: true) { _, context in
+            if library.isReady {
+                library.telemetry.log(.context(visible: context != nil))
+            }
             study.beginStudy(idleLimit: context.map { $0.mode == .page ? 300 : 60 })
             if context?.mode != .sentence { library.chapterAudio.stop() }
             if context == nil { library.speech.stop() }
@@ -168,12 +210,15 @@ private struct ReaderRoot: View {
         .onChange(of: readingTimingContext, initial: true) { _, context in
             study.beginReadingMeasurement(idleLimit: context.map { $0.mode == .page ? 300 : 60 })
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: study.studyDayEnd) { _, _ in library.telemetry.settings(study) }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            library.telemetry.log(.scene(active: phase == .active))
             if phase == .active {
                 if showsSettings || !library.speech.voices.isEmpty { library.speech.refreshVoices() }
             } else {
                 library.chapterAudio.stop()
                 library.speech.stop()
+                library.telemetry.recorder.commit()
             }
         }
         .preferredColorScheme(appearance.colorScheme)

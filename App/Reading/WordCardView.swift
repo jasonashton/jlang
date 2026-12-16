@@ -71,6 +71,7 @@ struct WordCardView: View {
                         if meanings.count > 2 || meanings.contains(where: { $0.gloss.split(separator: "\n").count > 2 }) {
                             Button(showsAllMeanings ? "Fewer meanings" : "More meanings") {
                                 showsAllMeanings.toggle()
+                                speech.telemetry.log(.dictionary(expanded: showsAllMeanings))
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(Paper.accent)

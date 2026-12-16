@@ -71,6 +71,22 @@ public actor LibraryStore {
         self.coverage = BookCoverageStore(directory: directory, downloadEPUB: downloadEPUB)
     }
 
+    func stageBackup(in destination: URL) throws -> [String] {
+        try migrateActivityIfNeeded()
+        var files = BackupArchive.stores.filter { FileManager.default.fileExists(atPath: directory.appending(path: $0).path) }
+        for entry in try catalog.books() {
+            guard BackupArchive.validID(entry.id) else { throw BackupError.invalid }
+            try FileManager.default.createDirectory(at: destination.appending(path: entry.id), withIntermediateDirectories: false)
+            files += [entry.id + "/original.epub", entry.id + "/text.json"]
+            if entry.hasCover { files.append(entry.id + "/cover") }
+        }
+        for path in files {
+            try Task.checkCancellation()
+            try FileManager.default.copyItem(at: directory.appending(path: path), to: destination.appending(path: path))
+        }
+        return files
+    }
+
     // MARK: - Library & Reading Session
 
     public nonisolated func coverURL(for book: LibraryBook) -> URL? {
@@ -143,6 +159,21 @@ public actor LibraryStore {
         let activity = try study.loadActivity()
         return try vocabulary.wordCards(forSpellings: spellings) { spelling in
             activity.wordEncounters?[spelling] != nil || activity.encounteredForms?.contains(spelling) == true
+        }
+    }
+
+    public func exposureSnapshot(_ sentences: [String], salt: UUID) throws -> [TokenExposure] {
+        let forms = sentences.flatMap { sentence in
+            WordForms.ranges(in: sentence).map { WordForms.key(for: String(sentence[$0])) }
+        }
+        let cards = try wordCards(forSpellings: Set(forms))
+        let activity = try study.loadActivity()
+        let history = try review.loadHistory()
+        return forms.map { form in
+            let count = activity.wordEncounters?[form] ?? (activity.encounteredForms?.contains(form) == true ? nil : 0)
+            return TokenExposure(key: LearningEvent.key(form, salt: salt),
+                                 status: cards[form]?.status ?? .unencountered, encounters: count,
+                                 reviews: history.entries[form]?.events.count ?? 0)
         }
     }
 

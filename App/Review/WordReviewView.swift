@@ -27,6 +27,7 @@ struct WordReviewView: View {
     @State private var isLookingForExample = false
     @State private var isVisible = false
     @State private var isCardDue = false
+    private var telemetry: LearningTelemetry { library.telemetry }
     @State private var reviewClock: StudyClock?
 
     private struct DetailsKey: Equatable {
@@ -82,6 +83,7 @@ struct WordReviewView: View {
                         } else {
                             Button("Reveal meaning") {
                                 reviewInteraction()
+                                telemetry.log(.answerShown)
                                 isRevealed = true
                             }
                         }
@@ -120,6 +122,7 @@ struct WordReviewView: View {
                 if let example = details?.example {
                     Section("From your library") {
                         Text(example.sentence).font(.system(.body, design: .serif))
+                            .onAppear { telemetry.log(.reviewHelp(kind: "example")) }
                         Text(example.bookTitle).font(.caption).foregroundStyle(Paper.secondary)
                         SpeechPlaybackButton(speech: speech, target: .reviewSentence, text: example.sentence,
                                              title: "Play sentence", showsTitle: true, onInteraction: reviewInteraction)
@@ -132,6 +135,7 @@ struct WordReviewView: View {
                     Section("Word form") {
                         ForEach(inflections, id: \.self) { form in
                             Text(form).font(.subheadline)
+                                .onAppear { if form == inflections.first { telemetry.log(.reviewHelp(kind: "inflections")) } }
                         }
                     }
                     .listRowBackground(Paper.surface)
@@ -172,6 +176,7 @@ struct WordReviewView: View {
                         let choice = choices[index]
                         Button {
                             selectCard(choice)
+                            telemetry.log(.reviewHelp(kind: "meaningSelected"))
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(choice.meaning)
@@ -193,8 +198,15 @@ struct WordReviewView: View {
         .paperForm()
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { isVisible = true }
+        .onAppear {
+            isVisible = true
+            if let card { startPrompt(card) }
+        }
+        .onChange(of: isCardDue) { _, due in
+            if due, let card, isVisible, !isGraded { startPrompt(card) }
+        }
         .onDisappear {
+            endPrompt("closed")
             isVisible = false
             reviewClock = nil
         }
@@ -277,13 +289,29 @@ struct WordReviewView: View {
         }
         let interval = clock.interact(date: .now, uptime: ProcessInfo.processInfo.systemUptime)
         reviewClock = clock
+        if let seconds = clock.discardedIdleSeconds { telemetry.log(.idle(seconds: seconds)) }
         if let interval { study.recordStudy(interval, isLibrary: library.session == nil) }
     }
 
+    private func startPrompt(_ card: VocabularyReviewCard) {
+        guard telemetry.review == nil else { return }
+        telemetry.review = UUID()
+        telemetry.log(.prompt(key: telemetry.key(card.spelling), due: isCardDue))
+    }
+
+    private func endPrompt(_ reason: String) {
+        guard telemetry.review != nil else { return }
+        telemetry.log(.reviewEnded(reason: reason))
+        telemetry.review = nil
+        telemetry.recorder.commit()
+    }
+
     private func selectCard(_ next: VocabularyReviewCard?) {
+        endPrompt("next")
         let oldKey = detailsKey
         card = next
         isCardDue = next.map { ($0.due ?? .distantPast) <= .now } ?? false
+        if let next, isVisible { startPrompt(next) }
         if detailsKey != oldKey {
             details = nil
         }
@@ -291,8 +319,14 @@ struct WordReviewView: View {
 
     private func grade(_ card: VocabularyReviewCard, _ grade: VocabularyReviewGrade) async {
         await save {
-            let updated = try await library.store.gradeReview(card, grade, id: UUID(), newLimit: newLimit)
-            selectCard(updated)
+            guard isRevealed, self.card == card else { return }
+            let id = UUID()
+            let visit = telemetry.review
+            let updated = try await library.store.gradeReview(card, grade, id: id, newLimit: newLimit)
+            telemetry.recorder.record(.graded(id: id, grade: grade), visit: visit)
+            endPrompt("graded")
+            self.card = updated
+            isCardDue = (updated.due ?? .distantPast) <= .now
             isRevealed = false
             isGraded = advance != nil
         }

@@ -13,6 +13,8 @@ struct ReaderWord: Identifiable {
     let anchor: CGRect
     let textViewID: UUID
     let range: NSRange
+    let sentenceIndex: Int
+    let tokenIndex: Int?
     let sentence: String
 }
 
@@ -109,6 +111,7 @@ final class PageMeasurer {
 }
 
 struct TappableReadingText: UIViewRepresentable {
+    @Environment(LibraryModel.self) private var library
     let sentences: ArraySlice<String>
     var startingParagraphs: Set<Int> = []
     var highlighted: Int?
@@ -208,6 +211,8 @@ struct TappableReadingText: UIViewRepresentable {
 
     private func previewGlosses() -> [ReaderLayoutManager.Gloss] {
         var replacements: [ReaderLayoutManager.Gloss] = []
+        var indices: [Int] = []
+        var tokenOffset = 0
         var sentenceOffset = 0
         let singleSentenceAlignment = sentences.count == 1 ? alignedGlosses : [:]
         for sentenceIndex in sentences.indices {
@@ -225,11 +230,14 @@ struct TappableReadingText: UIViewRepresentable {
                                                     alignedGloss: singleSentenceAlignment[index]) {
                     var location = NSRange(range, in: sentence)
                     location.location += sentenceOffset
+                    indices.append(tokenOffset + index)
                     replacements.append(.init(characters: location, text: gloss))
                 }
             }
+            tokenOffset += words.count
             sentenceOffset += sentence.utf16.count
         }
+        if !indices.isEmpty { library.telemetry.log(.gloss(indices: indices)) }
         return replacements
     }
 
@@ -305,8 +313,12 @@ final class ReaderTextView: UITextView {
     func activate(form: String, at range: NSRange) {
         guard let index = textStorage.attribute(.readerSentence, at: range.location, effectiveRange: nil) as? Int,
               sentences.indices.contains(index) else { return }
+        let localOffset = sentences.indices.prefix(while: { $0 < index }).reduce(0) { $0 + sentences[$1].utf16.count + 1 }
+        let tokenIndex = WordForms.ranges(in: sentences[index]).firstIndex {
+            NSRange($0, in: sentences[index]).location == range.location - localOffset
+        }
         openWord?(ReaderWord(form: form, anchor: convert(bounds(for: range), to: nil), textViewID: id,
-                             range: range, sentence: sentences[index]))
+                             range: range, sentenceIndex: index, tokenIndex: tokenIndex, sentence: sentences[index]))
     }
 
     fileprivate func bounds(for range: NSRange) -> CGRect {

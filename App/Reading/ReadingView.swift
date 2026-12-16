@@ -2,6 +2,8 @@ import JlangReader
 import SwiftUI
 
 struct ReadingView: View {
+    @Environment(LibraryModel.self) private var library
+    private var telemetry: LearningTelemetry { library.telemetry }
     let session: ReadingSession
     let speech: PolishSpeech
     let chapterAudioState: ChapterAudioState
@@ -19,8 +21,10 @@ struct ReadingView: View {
     let studyInteraction: () -> Void
     @Binding var showsContents: Bool
     @AppStorage(AppStorageKeys.readingMode) private var mode = ReaderMode.sentence
+    @State private var pageRange: Range<Int>?
     @State private var contentsQuery = ""
     @State private var contentsMatches: [ReadingPosition] = []
+    @State private var lookupVisit: UUID?
     @State private var selectedWord: ReaderWord?
     @State private var selectedGloss: SelectedWordGloss?
     @State private var vocabulary: [String: ReadingVocabulary] = [:]
@@ -86,7 +90,11 @@ struct ReadingView: View {
                         finish: finish,
                         openWord: openWord,
                         studyInteraction: studyInteraction,
-                        prepare: prepare
+                        prepare: prepare,
+                        showPage: { range in
+                            pageRange = range
+                            telemetry.present(session, store: library.store, mode: mode, page: range)
+                        }
                     )
                     .id(mode)
                     .onPreferenceChange(SelectedWordGloss.self) { selectedGloss = $0 }
@@ -133,11 +141,23 @@ struct ReadingView: View {
             isHolding = false
             dismissWord()
         }
+        .onChange(of: mode, initial: true) { old, new in
+            if old != new {
+                telemetry.end("mode")
+                telemetry.settings(library.study)
+            }
+            telemetry.present(session, store: library.store, mode: new)
+        }
+        .onChange(of: canPlayListeningSentence) { _, active in
+            if active, telemetry.reading == nil {
+                telemetry.present(session, store: library.store, mode: mode, page: pageRange, hidden: isSentenceHidden)
+            }
+        }
         .onChange(of: listeningSentence, initial: true) { previous, current in
             if let previous { speech.stop(previous.target) }
             if let current, current.mode == .listenAndRead || isSentenceHidden {
                 let sentence = session.book.chapters[current.position.chapter].sentences[current.position.sentence]
-                speech.play(current.target, text: sentence)
+                speech.play(current.target, text: sentence, automatic: true)
             }
         }
         .onDisappear { speech.stop(.listeningSentence(mode, position)) }
@@ -147,6 +167,7 @@ struct ReadingView: View {
     private func revealSentence() {
         guard isSentenceHidden else { return }
         studyInteraction()
+        telemetry.log(.reveal)
         revealedPosition = position
     }
 
@@ -213,10 +234,14 @@ struct ReadingView: View {
               selectedWord?.textViewID != word.textViewID || selectedWord?.range != word.range else { return }
         studyInteraction()
         lookupError = nil
+        if let selectedWord { telemetry.recorder.record(.dismissLookup(id: selectedWord.id), visit: lookupVisit) }
+        lookupVisit = telemetry.reading
+        telemetry.log(.lookup(id: word.id, key: telemetry.key(word.form), index: word.tokenIndex, sentence: word.sentenceIndex))
         selectedWord = word
     }
 
     private func dismissWord() {
+        if let selectedWord { telemetry.recorder.record(.dismissLookup(id: selectedWord.id), visit: lookupVisit) }
         selectedWord = nil
         popupFrame = nil
     }
@@ -226,6 +251,7 @@ struct ReadingView: View {
             studyInteraction()
             dismissWord()
         }
+        if active != isHolding { telemetry.log(.hold(active: active)) }
         isHolding = active
     }
 

@@ -170,6 +170,8 @@ struct SettingsView: View {
                 .listRowBackground(Paper.surface)
 
                 Section("Data") {
+                    NavigationLink("Backup & Restore") { BackupView() }
+                    NavigationLink("Learning data") { LearningDataView() }
                     NavigationLink("Import from LingQ") { LingQImportView() }
                         .accessibilityIdentifier("importFromLingQ")
                 }
@@ -186,6 +188,7 @@ struct SettingsView: View {
         }
         .onAppear { previewMode = readingMode.autoplaysSentence ? .sentence : readingMode }
         .task { speech.refreshVoices() }
+        .onDisappear { library.telemetry.settings(study) }
         .onChange(of: voiceIdentifier) { _, _ in speech.stop(.preview) }
         .onChange(of: voiceProvider) { _, _ in speech.stop() }
         .onChange(of: speechSpeed) { _, _ in speech.stop(.preview) }

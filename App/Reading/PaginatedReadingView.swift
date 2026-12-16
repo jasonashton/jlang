@@ -37,6 +37,7 @@ struct PaginatedReadingView: View {
     let studyInteraction: () -> Void
     let prepare: (ArraySlice<String>) async -> Void
 
+    let showPage: (Range<Int>) -> Void
     @ScaledMetric(relativeTo: .footnote) private var pageFooterHeight = 44
     @ScaledMetric(relativeTo: .body) private var translationHeight = 96
     @State private var pagination: Pagination?
@@ -230,6 +231,12 @@ struct PaginatedReadingView: View {
                 guard abs(width) > max(42, abs(height) * 1.3) else { return }
                 turn(forward: width < 0, range: range, pages: pages, pageIndex: pageIndex)
             })
+            .onChange(of: page, initial: true) { _, page in
+                if showsPage, let page { showPage(page) }
+            }
+            .onChange(of: position) { _, _ in
+                if showsPage, let page { showPage(page) }
+            }
             .task(id: metric) {
                 guard showsPage else { return }
                 let ranges = await paginate(metric: metric)

@@ -59,6 +59,7 @@ public struct StudyClock {
         let uptime: TimeInterval
     }
 
+    public private(set) var discardedIdleSeconds: TimeInterval?
     private var anchor: Sample?
     private var idleLimit: TimeInterval?
 
@@ -70,10 +71,12 @@ public struct StudyClock {
     }
 
     public mutating func interact(date: Date, uptime: TimeInterval) -> DateInterval? {
+        discardedIdleSeconds = nil
         guard let idleLimit, let start = anchor else { return nil }
         anchor = Sample(date: date, uptime: uptime)
         let elapsed = uptime - start.uptime
         // Use monotonic elapsed time, and discard spans that cross a wall-clock adjustment.
+        if elapsed > idleLimit { discardedIdleSeconds = elapsed }
         guard elapsed > 0, elapsed <= idleLimit,
               abs(date.timeIntervalSince(start.date) - elapsed) < 2 else { return nil }
         return DateInterval(start: date.addingTimeInterval(-elapsed), duration: elapsed)

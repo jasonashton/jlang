@@ -86,6 +86,8 @@ struct ElevenLabsSettingsView: View {
 
 @MainActor
 final class ElevenLabsPlayback: NSObject, AVAudioPlayerDelegate {
+    static var hasCredentials: Bool { (try? ElevenLabsKeychain.read()) != nil }
+
     private var request: Task<Void, Never>?
     private var player: AVAudioPlayer?
     private var isPaused = false
@@ -99,7 +101,7 @@ final class ElevenLabsPlayback: NSObject, AVAudioPlayerDelegate {
     }()
 
     func play(
-        text: String, speed: SpeechSpeed, onReady: @escaping () -> Void,
+        text: String, speed: SpeechSpeed, onReady: @escaping (Bool) -> Void,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
         stop()
@@ -125,7 +127,7 @@ final class ElevenLabsPlayback: NSObject, AVAudioPlayerDelegate {
                 cache.setObject(data as NSData, forKey: cacheKey, cost: data.count)
                 request = nil
                 if !isPaused { try startAudio(player) }
-                onReady()
+                onReady(!isPaused)
             } catch {
                 guard !Task.isCancelled else { return }
                 finish(.failure(error))

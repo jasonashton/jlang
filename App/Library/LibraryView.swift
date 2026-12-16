@@ -16,6 +16,9 @@ struct LibraryView: View {
     let showImport: () -> Void
     let showWolneLektury: () -> Void
 
+    @Environment(BackupManager.self) private var backups
+    @AppStorage(AppStorageKeys.appAppearance) private var appearance = AppAppearance.dark
+    @State private var showRestore = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -37,6 +40,14 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity)
         }
         .accessibilityIdentifier("library")
+        .sheet(isPresented: $showRestore) {
+            NavigationStack {
+                BackupView().toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { showRestore = false }.disabled(backups.busy) }
+                }
+            }
+            .preferredColorScheme(appearance.colorScheme)
+        }
     }
 
     private var header: some View {
@@ -84,6 +95,9 @@ struct LibraryView: View {
                 .buttonStyle(.borderless)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("openImport")
+            Button("Restore a backup", systemImage: "arrow.counterclockwise") { showRestore = true }
+                .buttonStyle(.borderless)
+                .frame(minHeight: 44)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)

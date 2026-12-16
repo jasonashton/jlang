@@ -61,18 +61,18 @@ final class ChapterAudioController {
     func didMove(to position: ReadingPosition) {
         guard let playback, !playback.isPaused else { return }
         if let session = currentSession?(), session.entry.position == position {
-            playCurrentSentence(session: session)
+            playCurrentSentence(session: session, automatic: true)
         } else {
             stop()
         }
     }
 
-    private func playCurrentSentence(session: ReadingSession) {
+    private func playCurrentSentence(session: ReadingSession, automatic: Bool = false) {
         guard let playback else { return }
         let position = session.entry.position
         let sentence = session.book.chapters[position.chapter].sentences[position.sentence]
         speech.stop(.readingChapter, reportsCancellation: false)
-        speech.play(.readingChapter, text: sentence) { [weak self] finished in
+        speech.play(.readingChapter, text: sentence, automatic: automatic) { [weak self] finished in
             guard let self, self.playback?.id == playback.id else { return }
             if finished {
                 Task { await self.advanceAfterListening(from: position, playbackID: playback.id) }

@@ -143,12 +143,12 @@ Consecutive days with earned streak credit through today or yesterday.
 
 On-demand or automatic Polish text-to-speech playback for words and sentences, powered by either Apple’s system voices or a user-configured ElevenLabs voice.
 
-## Planned (not yet shipped)
+## Backup and restore
 
 **Backup**
 
-A recoverable copy of the learner’s jlang data kept apart from their phone.
+A dated ZIP containing the learner’s library, vocabulary, reviews, study progress, preferences and learning history.
 
 **Restore**
 
-Recovery of the learner’s jlang data from a **Backup** onto a replacement phone.
+Replacement of local jlang data with the contents of a verified **Backup**. The previous library stays available until the next restore.

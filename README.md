@@ -43,7 +43,7 @@ JLANG_GLOSS_AUDIT=/path/to/epubs JLANG_GLOSS_OUTPUT=/tmp/gloss-audit swift test 
 
 ## On-device storage
 
-User data lives in `Application Support/jlang/`:
+User data starts in `Application Support/jlang/`. After a restore, `Application Support/jlang-installation.json` selects the active and previous library directories. The active directory contains these files.
 
 - `library.json` — Imported book metadata and current reading positions.
 - `study-activity.json` — Reading word/sentence totals, reading pace, encountered word counts, and carried-over LingQ streak.
@@ -63,3 +63,27 @@ User data lives in `Application Support/jlang/`:
 - **ZIPFoundation** — MIT
 
 Full attribution and dataset checksums are recorded in [Sources/JlangReader/Dictionary/NOTICE.txt](Sources/JlangReader/Dictionary/NOTICE.txt).
+
+## Learning data
+
+Settings → Data → Learning data controls the local journal. Collection starts enabled and retains events until cleared. Pausing or clearing the journal preserves your library, vocabulary, study totals and FSRS history. The journal lives in `telemetry/events.sqlite` under the active directory. It is excluded from system backup and included as JSONL in whole-app ZIPs. The app does not send these events to an analytics service.
+
+Choose **Prepare export**, then **Share JSONL file** to save a copy. The file contains study times, book fingerprints, reading positions and pseudonymous word identifiers. Treat it as private. To summarize it locally with Python 3, run `python3 Scripts/summarize_learning.py /path/to/export.jsonl`. See the [event format and interpretation](docs/specs/learning-telemetry.md#export-format) for details.
+
+## Backup & Restore
+
+In **Settings → Data → Backup & Restore**, choose **Export Backup** and then **Share or save ZIP** for a portable archive. For Personal Team builds, use `-xcconfig PersonalTeam.xcconfig` when building with Xcode’s command line. Choose **Choose Backup Folder** and select a private iCloud Drive folder to save immediately and once per local day while the app is open. **Back Up Now** saves another copy on demand. Keep the small `jlang-folder-*.txt` file in place. It helps prevent writes to a different folder with the same name. If access fails, use **Reconnect or Change Folder**. **Disconnect Folder** stops future saves without deleting existing files. A successful write only confirms that the folder accepted the ZIP. Verify its arrival in Finder.
+
+In builds signed with the iCloud Documents capability, **Back Up Now** saves a dated ZIP under **iCloud Drive → jlang → Backups**. Automatic backups are opt-in and run daily while the app is active. jlang checks pending uploads and retries a reported upload failure after at least an hour. A handoff to Drive can precede upload. Check upload status and make sure the file is available in Finder before retiring the old phone. Retain an independent copy and remove unwanted generations in Files or Finder. Every archive includes the full library, so storage grows with each backup.
+
+On a new installation choose **Restore a backup** from the empty library, or open Backup & Restore on an existing installation. Select the ZIP, inspect the preview and confirm replacement. A restore keeps one previous library on the device for switching back. The next restore replaces that rollback slot. If the active directory goes missing, jlang reopens the previous library when available. If the library selection is unreadable, jlang offers to restore a ZIP and preserves unidentified files. Restoring turns off automatic backup until you enable it again. A new installation may need downloaded voices and an ElevenLabs API key.
+
+ZIP files are unencrypted. They contain the original books, parsed text, covers, reading progress, vocabulary, FSRS schedules and grades, study history, portable settings and learning events. They omit Keychain credentials, the local word hashing secret, cloud permissions and derived caches. Word hashes from before a restore remain in the history but new hashes start a separate series. Clearing local learning data does not erase existing ZIPs or the previous library. Only restore files you trust. Checksums detect damage, not authorship.
+
+On the Mac, mark the folder **Keep Downloaded**. Run the following from the repository with one archive. The script verifies the journal checksum and reads only the manifest and learning events.
+
+```sh
+python3 Scripts/summarize_learning.py "/path/to/jlang-backup.zip"
+```
+
+For device builds, associate the iCloud Documents container `iCloud.com.jasonashton.jlang` with the app ID on the signing team. The target uses automatic signing. Verify Drive upload and retrieval on a signed device with iCloud Drive enabled under the same Apple Account as the Mac. Local ZIP export and import also work offline.

@@ -1,0 +1,4 @@
+// Use with xcodebuild -xcconfig PersonalTeam.xcconfig for user-selected Files backups.
+CODE_SIGN_ENTITLEMENTS = PersonalTeam.entitlements
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) JLANG_FOLDER_BACKUPS
+INFOPLIST_FILE =

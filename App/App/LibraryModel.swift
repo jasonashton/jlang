@@ -4,6 +4,7 @@ import JlangReader
 @Observable
 @MainActor
 final class LibraryModel {
+    let telemetry: LearningTelemetry
     let store: LibraryStore
     let speech: PolishSpeech
     let chapterAudio: ChapterAudioController
@@ -25,11 +26,13 @@ final class LibraryModel {
 
     var isBusy: Bool { isImporting || isNavigating }
 
-    init() {
-        let store = LibraryStore(directory: URL.applicationSupportDirectory.appending(path: "jlang", directoryHint: .isDirectory))
-        let speech = PolishSpeech()
+    init(directory: URL) {
+        let store = LibraryStore(directory: directory)
+        let telemetry = LearningTelemetry(directory: directory)
+        self.telemetry = telemetry
+        let speech = PolishSpeech(telemetry: telemetry)
         let chapterAudio = ChapterAudioController(speech: speech)
-        let study = StudyModel(store: store)
+        let study = StudyModel(store: store, telemetry: telemetry)
         self.store = store
         self.speech = speech
         self.chapterAudio = chapterAudio
@@ -38,7 +41,7 @@ final class LibraryModel {
         study.onError = { [weak self] message in self?.errorMessage = message }
         chapterAudio.currentSession = { [weak self] in self?.session }
         chapterAudio.isBusy = { [weak self] in self?.isBusy ?? true }
-        chapterAudio.onAdvance = { [weak self] next in await self?.move(to: next, passing: nil) }
+        chapterAudio.onAdvance = { [weak self] next in await self?.move(to: next, passing: nil, automatic: true) }
     }
 
     func start() async {
@@ -49,6 +52,7 @@ final class LibraryModel {
             books = try await store.books()
             session = try await store.resume()
             try await study.start()
+            telemetry.settings(study)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -93,16 +97,25 @@ final class LibraryModel {
         }
     }
 
-    func move(to position: ReadingPosition, passing sentences: Range<Int>?) async {
+    func move(to position: ReadingPosition, passing sentences: Range<Int>?, automatic: Bool = false) async {
         guard !isBusy, position != session?.entry.position else { return }
         let isAudioPlaying = chapterAudio.state != .idle || speech.playing == .sentence
         let readingSeconds = sentences.flatMap { _ in study.completedReadingTime(isAudioPlaying: isAudioPlaying) }
         defer { study.restartReadingMeasurement() }
+        let old = session?.entry.position
         chapterAudio.willMove(to: position)
         await navigate {
             session = try await store.move(to: position, passing: sentences, readingSeconds: readingSeconds)
+            let backwards = old.map { ($0.chapter, $0.sentence) > (position.chapter, position.sentence) } ?? false
+            let reason = automatic ? "automatic" : sentences != nil ? "advance" : backwards ? "back" : "jump"
+            telemetry.end(reason)
+            if let session {
+                let mode = UserDefaults.standard.string(forKey: AppStorageKeys.readingMode).flatMap(ReaderMode.init(rawValue:)) ?? .sentence
+                telemetry.present(session, store: store, mode: mode)
+            }
             if readingSeconds != nil { try await study.refreshReadingPace() }
         }
+        if session?.entry.position != position { telemetry.log(.navigationFailed) }
         chapterAudio.didMove(to: position)
     }
 
@@ -114,6 +127,7 @@ final class LibraryModel {
         chapterAudio.stop()
         await navigate {
             session = try await store.finish(passing: sentences, readingSeconds: readingSeconds)
+            telemetry.end("finish")
             if readingSeconds != nil { try await study.refreshReadingPace() }
         }
     }
@@ -122,6 +136,7 @@ final class LibraryModel {
         chapterAudio.stop()
         await navigate {
             try await store.closeBook()
+            telemetry.end("close")
             books = try await store.books()
             session = nil
         }
@@ -177,11 +192,22 @@ final class LibraryModel {
     }
 
     func saveWordCard(_ card: WordCard, for word: String, source: VocabularySource) async throws -> WordCard {
-        try await store.saveWordCard(card, for: word, source: source)
+        try await persist(card, word: word, source: source, surface: "reader").card
+    }
+
+    private func persist(_ card: WordCard, word: String, source: VocabularySource? = nil,
+                         surface: String) async throws -> SavedVocabularyEntry {
+        let visit = telemetry.visit
+        let previous = telemetry.recorder.enabled ? try? await store.wordCard(for: word) : nil
+        let saved = try await store.saveVocabularyEntry(card, for: word, source: source)
+        telemetry.recorder.record(.vocabulary(key: telemetry.key(word), previous: previous?.status,
+                                              current: saved.card.status, surface: surface,
+                                              meaningChanged: previous?.meaning != saved.card.meaning), visit: visit)
+        return saved
     }
 
     func saveVocabularyEntry(_ card: WordCard, for word: String) async throws -> SavedVocabularyEntry {
-        let entry = try await store.saveVocabularyEntry(card, for: word)
+        let entry = try await persist(card, word: word, surface: "vocabulary")
         vocabularyRevision += 1
         return entry
     }
@@ -189,12 +215,13 @@ final class LibraryModel {
     func markReviewWordKnown(_ spelling: String) async throws {
         var word = try await store.wordCard(for: spelling)
         word.status = .learned
-        _ = try await store.saveVocabularyEntry(word, for: spelling)
+        _ = try await persist(word, word: spelling, surface: "review")
         vocabularyRevision += 1
     }
 
     func importLingQ(_ source: LingQImport) async throws -> LingQImportSummary {
         let summary = try await store.importLingQ(source)
+        telemetry.log(.imported(added: summary.new, updated: summary.updated))
         if summary.new + summary.updated > 0 { vocabularyRevision += 1 }
         return summary
     }
