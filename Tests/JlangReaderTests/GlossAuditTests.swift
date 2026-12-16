@@ -94,4 +94,35 @@ final class GlossAuditTests: XCTestCase {
                   "\(remaining)/\(tested) still missing in \(sampled) sampled sentences")
         }
     }
+
+    func testSuppliedEPUBs() async throws {
+        guard let path = ProcessInfo.processInfo.environment["JLANG_TEST_EPUBS"] else {
+            throw XCTSkip("Set JLANG_TEST_EPUBS to validate local EPUBs.")
+        }
+        let directory = try TestFixtures.makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let roots = try FileManager.default.contentsOfDirectory(
+            at: URL(fileURLWithPath: path, isDirectory: true),
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ).filter { $0.pathExtension.lowercased() == "epub" }
+        XCTAssertFalse(roots.isEmpty)
+        let store = LibraryStore(directory: directory.appendingPathComponent("library"))
+        for root in roots {
+            let session = try await store.importBook(from: root)
+            XCTAssertGreaterThan(session.book.sentenceCount, 100)
+            XCTAssertTrue(session.book.chapters.allSatisfy { !$0.sentences.isEmpty })
+            XCTAssertFalse(session.entry.title.isEmpty)
+            let chapterIndex = session.book.chapters.count / 2
+            let chapter = session.book.chapters[chapterIndex]
+            let target = ReadingPosition(chapter: chapterIndex, sentence: chapter.sentences.count / 2)
+            _ = try await store.move(to: target)
+            let restarted = LibraryStore(directory: directory.appendingPathComponent("library"))
+            let restored = try await restarted.resume()
+            XCTAssertEqual(restored?.entry.position, target)
+            XCTAssertEqual(restored?.book.chapters[target.chapter].sentences[target.sentence], chapter.sentences[target.sentence])
+        }
+        let books = try await store.books()
+        XCTAssertEqual(books.count, roots.count)
+    }
 }

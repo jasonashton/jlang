@@ -2,48 +2,24 @@
 {
 	archiveVersion = 1;
 	classes = {};
-	objectVersion = 60;
+	objectVersion = 77;
 	objects = {
 
 /* Begin PBXBuildFile section */
-		FD1000000000000000000001 /* JlangApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000001 /* JlangApp.swift */; };
-		FD1000000000000000000002 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000002 /* LibraryView.swift */; };
-		FD1000000000000000000003 /* ImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000003 /* ImportView.swift */; };
-		FD1000000000000000000004 /* ReadingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000004 /* ReadingView.swift */; };
-		FD1000000000000000000005 /* SentenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000005 /* SentenceView.swift */; };
 		FD1000000000000000000006 /* JlangReader in Frameworks */ = {isa = PBXBuildFile; productRef = FD8000000000000000000002 /* JlangReader */; };
-		FD1000000000000000000007 /* WordCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000007 /* WordCardView.swift */; };
-		FD1000000000000000000008 /* BookInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000008 /* BookInfoView.swift */; };
-		FD1000000000000000000009 /* ReadingInteractions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000009 /* ReadingInteractions.swift */; };
-		FD100000000000000000000A /* StatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000A /* StatsView.swift */; };
-		FD100000000000000000000B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000B /* SettingsView.swift */; };
-		FD100000000000000000000C /* LingQImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000C /* LingQImportView.swift */; };
-		FD100000000000000000000D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000D /* Assets.xcassets */; };
-		FD100000000000000000000E /* PolishSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000E /* PolishSpeech.swift */; };
-		FD100000000000000000000F /* VocabularyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD200000000000000000000F /* VocabularyView.swift */; };
-		FD1000000000000000000010 /* ElevenLabsPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000010 /* ElevenLabsPreview.swift */; };
-		FD1000000000000000000011 /* WolneLekturyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2000000000000000000011 /* WolneLekturyView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		FD2000000000000000000001 /* JlangApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JlangApp.swift; sourceTree = "<group>"; };
-		FD2000000000000000000002 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
-		FD2000000000000000000003 /* ImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportView.swift; sourceTree = "<group>"; };
-		FD2000000000000000000004 /* ReadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingView.swift; sourceTree = "<group>"; };
-		FD2000000000000000000005 /* SentenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentenceView.swift; sourceTree = "<group>"; };
 		FD2000000000000000000006 /* jlang.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = jlang.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		FD2000000000000000000007 /* WordCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordCardView.swift; sourceTree = "<group>"; };
-		FD2000000000000000000008 /* BookInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookInfoView.swift; sourceTree = "<group>"; };
-		FD2000000000000000000009 /* ReadingInteractions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingInteractions.swift; sourceTree = "<group>"; };
-		FD200000000000000000000A /* StatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsView.swift; sourceTree = "<group>"; };
-		FD200000000000000000000B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		FD200000000000000000000C /* LingQImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LingQImportView.swift; sourceTree = "<group>"; };
-		FD200000000000000000000D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		FD200000000000000000000E /* PolishSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolishSpeech.swift; sourceTree = "<group>"; };
-		FD200000000000000000000F /* VocabularyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyView.swift; sourceTree = "<group>"; };
-		FD2000000000000000000010 /* ElevenLabsPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElevenLabsPreview.swift; sourceTree = "<group>"; };
-		FD2000000000000000000011 /* WolneLekturyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WolneLekturyView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		FD4000000000000000000002 /* App */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		FD3000000000000000000002 /* Frameworks */ = {
@@ -58,29 +34,6 @@
 		FD4000000000000000000001 = {
 			isa = PBXGroup;
 			children = (FD4000000000000000000002 /* App */, FD4000000000000000000003 /* Products */,);
-			sourceTree = "<group>";
-		};
-		FD4000000000000000000002 /* App */ = {
-			isa = PBXGroup;
-			children = (
-				FD200000000000000000000D /* Assets.xcassets */,
-				FD2000000000000000000001 /* JlangApp.swift */,
-				FD2000000000000000000002 /* LibraryView.swift */,
-				FD2000000000000000000003 /* ImportView.swift */,
-				FD2000000000000000000011 /* WolneLekturyView.swift */,
-				FD2000000000000000000004 /* ReadingView.swift */,
-				FD2000000000000000000009 /* ReadingInteractions.swift */,
-				FD2000000000000000000005 /* SentenceView.swift */,
-				FD200000000000000000000A /* StatsView.swift */,
-				FD200000000000000000000B /* SettingsView.swift */,
-				FD200000000000000000000E /* PolishSpeech.swift */,
-				FD2000000000000000000010 /* ElevenLabsPreview.swift */,
-				FD200000000000000000000F /* VocabularyView.swift */,
-				FD200000000000000000000C /* LingQImportView.swift */,
-				FD2000000000000000000008 /* BookInfoView.swift */,
-				FD2000000000000000000007 /* WordCardView.swift */,
-			);
-			path = App;
 			sourceTree = "<group>";
 		};
 		FD4000000000000000000003 /* Products */ = {
@@ -98,6 +51,7 @@
 			buildPhases = (FD3000000000000000000001 /* Sources */, FD3000000000000000000002 /* Frameworks */, FD3000000000000000000003 /* Resources */,);
 			buildRules = ();
 			dependencies = ();
+			fileSystemSynchronizedGroups = (FD4000000000000000000002 /* App */,);
 			name = jlang;
 			packageProductDependencies = (FD8000000000000000000002 /* JlangReader */,);
 			productName = jlang;
@@ -116,7 +70,7 @@
 				TargetAttributes = { FD5000000000000000000001 = { CreatedOnToolsVersion = 16.0; }; };
 			};
 			buildConfigurationList = FD9000000000000000000001 /* Build configuration list for PBXProject "jlang" */;
-			compatibilityVersion = "Xcode 15.0";
+			compatibilityVersion = "Xcode 16.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (en, Base,);
@@ -133,7 +87,7 @@
 		FD3000000000000000000003 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (FD100000000000000000000D /* Assets.xcassets in Resources */,);
+			files = ();
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -142,23 +96,7 @@
 		FD3000000000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (
-				FD1000000000000000000001 /* JlangApp.swift in Sources */,
-				FD1000000000000000000002 /* LibraryView.swift in Sources */,
-				FD1000000000000000000003 /* ImportView.swift in Sources */,
-				FD1000000000000000000011 /* WolneLekturyView.swift in Sources */,
-				FD1000000000000000000004 /* ReadingView.swift in Sources */,
-				FD1000000000000000000009 /* ReadingInteractions.swift in Sources */,
-				FD1000000000000000000005 /* SentenceView.swift in Sources */,
-				FD100000000000000000000A /* StatsView.swift in Sources */,
-				FD100000000000000000000B /* SettingsView.swift in Sources */,
-				FD100000000000000000000E /* PolishSpeech.swift in Sources */,
-				FD1000000000000000000010 /* ElevenLabsPreview.swift in Sources */,
-				FD100000000000000000000F /* VocabularyView.swift in Sources */,
-				FD100000000000000000000C /* LingQImportView.swift in Sources */,
-				FD1000000000000000000008 /* BookInfoView.swift in Sources */,
-				FD1000000000000000000007 /* WordCardView.swift in Sources */,
-			);
+			files = ();
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
@@ -174,6 +112,7 @@
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
 			};
 			name = Debug;
 		};
@@ -184,6 +123,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_STRICT_CONCURRENCY = complete;
 			};
 			name = Release;
 		};

@@ -12,6 +12,8 @@ from build_dictionary import SGJP_PARTS, key
 
 
 def build(source, dictionary, output):
+    if output.exists():
+        raise FileExistsError(output)
     counts = Counter()
     with gzip.open(source, "rt", encoding="utf-8-sig", newline="") as data:
         rows = csv.reader(data)

@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 5.10
 import PackageDescription
 
 let package = Package(
@@ -10,10 +10,19 @@ let package = Package(
         .package(url: "https://github.com/open-spaced-repetition/swift-fsrs.git", exact: "6.0.0")
     ],
     targets: [
-        .target(name: "JlangReader", dependencies: [
-            "ZIPFoundation",
-            .product(name: "FSRS", package: "swift-fsrs")
-        ], resources: [.copy("Dictionary"), .copy("Licenses")]),
-        .testTarget(name: "JlangReaderTests", dependencies: ["JlangReader", "ZIPFoundation"])
+        .target(
+            name: "JlangReader",
+            dependencies: [
+                "ZIPFoundation",
+                .product(name: "FSRS", package: "swift-fsrs")
+            ],
+            resources: [.copy("Dictionary"), .copy("Licenses")],
+            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+        ),
+        .testTarget(
+            name: "JlangReaderTests",
+            dependencies: ["JlangReader", "ZIPFoundation"],
+            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+        )
     ]
 )

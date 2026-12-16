@@ -9,11 +9,11 @@ from build_dictionary import SGJP_PARTS, key
 
 
 def build(dictionary, source, output):
-    with sqlite3.connect(dictionary) as base:
-        entries = {(key(lemma), part): entry for entry, lemma, part in
-                   base.execute("SELECT id, headword, part FROM entries")}
     if output.exists():
         raise FileExistsError(output)
+    with sqlite3.connect(dictionary.resolve().as_uri() + "?mode=ro", uri=True) as base:
+        entries = {(key(lemma), part): entry for entry, lemma, part in
+                   base.execute("SELECT id, headword, part FROM entries")}
     with sqlite3.connect(output) as db, gzip.open(source, "rt", encoding="utf-8") as records:
         if not next(records).startswith("#!DICT-ID pl.sgjp.sgjp-"):
             raise ValueError("Expected an SGJP archive")

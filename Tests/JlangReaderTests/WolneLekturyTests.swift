@@ -73,4 +73,55 @@ final class WolneLekturyTests: XCTestCase {
                        ["Lalka Bolesława Prusa.", "Warszawa & okolice."])
         XCTAssertEqual(WolneLektury.descriptionParagraphs(in: "<p>No abstract</p>"), [])
     }
+
+    func testLabelsTranslateKnownMetadataAndDifficulty() {
+        XCTAssertEqual(WolneLekturyLabels.metadata("Powieść"), "Powieść (Novel)")
+        XCTAssertEqual(WolneLekturyLabels.metadata("Bajka, Przypowieść"), "Bajka, Przypowieść (Fable, Parable)")
+        XCTAssertEqual(WolneLekturyLabels.metadata("Nieznany Gatunek"), "Nieznany Gatunek")
+        XCTAssertEqual(WolneLekturyLabels.difficulty(.easier), "Łatwiejsze (Easier)")
+        XCTAssertEqual(WolneLekturyLabels.difficulty(.challenging), "Trudniejsze (Challenging)")
+    }
+
+    func testDownloadEPUBCleansUpTemporaryFileOnServerErrorAndHandlesUnavailableEPUB() async throws {
+        let directory = try TestFixtures.makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let book = try JSONDecoder().decode(WolneLekturyBook.self, from: Data("""
+            {
+              "slug": "lalka", "title": "Lalka", "author": "Bolesław Prus", "genre": "Powieść",
+              "url": "https://wolnelektury.pl/katalog/lektura/lalka/",
+              "href": "https://wolnelektury.pl/api/books/lalka/"
+            }
+            """.utf8))
+
+        // Unavailable EPUB field
+        let noEPUB = MockDataTransport(data: { request in
+            (Data(#"{"epub":null}"#.utf8), MockDataTransport.httpResponse(url: try XCTUnwrap(request.url)))
+        })
+        do {
+            _ = try await WolneLektury.downloadEPUB(for: book, transport: noEPUB)
+            XCTFail("Expected unavailableEPUB")
+        } catch let error as WolneLektury.CatalogError {
+            guard case .unavailableEPUB = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+
+        // HTTP 503 during download must clean up temp file
+        let tempFile = directory.appendingPathComponent("failed-download.epub")
+        try Data("partial".utf8).write(to: tempFile)
+        let unavailableServer = MockDataTransport(
+            data: { request in
+                (Data(#"{"epub":"https://wolnelektury.pl/media/book/epub/lalka.epub"}"#.utf8),
+                 MockDataTransport.httpResponse(url: try XCTUnwrap(request.url)))
+            },
+            download: { url in
+                (tempFile, MockDataTransport.httpResponse(url: url, statusCode: 503))
+            }
+        )
+        do {
+            _ = try await WolneLektury.downloadEPUB(for: book, transport: unavailableServer)
+            XCTFail("Expected serviceUnavailable")
+        } catch let error as WolneLektury.CatalogError {
+            guard case .serviceUnavailable = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempFile.path))
+    }
 }
