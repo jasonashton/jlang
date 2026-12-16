@@ -192,17 +192,7 @@ struct TappableReadingText: UIViewRepresentable {
                 let range = words[index]
                 let form = String(sentence[range])
                 guard let vocabulary = glosses[WordForms.key(for: form)] else { continue }
-                let reflexive = [index - 1, index + 1].contains { neighbor in
-                    guard words.indices.contains(neighbor), sentence[words[neighbor]].lowercased() == "się" else {
-                        return false
-                    }
-                    let left = words[min(neighbor, index)]
-                    let right = words[max(neighbor, index)]
-                    return sentence[left.upperBound..<right.lowerBound].allSatisfy(\.isWhitespace)
-                }
-                if let gloss = vocabulary.wordGloss(
-                    for: form, hasAdjacentReflexivePronoun: reflexive, alignedGloss: alignedGlosses[index]
-                ) {
+                if let gloss = vocabulary.wordGloss(in: sentence, words: words, at: index, alignedGloss: alignedGlosses[index]) {
                     var location = NSRange(range, in: sentence)
                     location.location += sentenceOffset
                     replacements.append(.init(characters: location, text: gloss))

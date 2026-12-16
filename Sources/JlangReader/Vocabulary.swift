@@ -74,14 +74,28 @@ public struct ReadingVocabulary: Equatable, Sendable {
     }
 
     public func wordGloss(
+        in sentence: String, words: [Range<String.Index>], at index: Int, alignedGloss: String? = nil
+    ) -> String? {
+        let reflexive = [index - 1, index + 1].contains { neighbor in
+            guard words.indices.contains(neighbor), sentence[words[neighbor]].lowercased() == "się" else {
+                return false
+            }
+            let left = words[min(neighbor, index)]
+            let right = words[max(neighbor, index)]
+            return sentence[left.upperBound..<right.lowerBound].allSatisfy(\.isWhitespace)
+        }
+        return wordGloss(for: String(sentence[words[index]]), hasAdjacentReflexivePronoun: reflexive,
+                         alignedGloss: alignedGloss)
+    }
+
+    public func wordGloss(
         for form: String, hasAdjacentReflexivePronoun: Bool = false, alignedGloss: String? = nil
     ) -> String? {
         guard card.status != .learned, card.status != .ignored else { return nil }
         let saved = card.meaning.split(whereSeparator: \.isNewline).first?
             .split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         if !saved.isEmpty { return saved }
-        if meanings.isEmpty { return alignedGloss }
-        guard meanings.allSatisfy(\.allowsInlineGloss) else { return nil }
+        guard !meanings.isEmpty, meanings.allSatisfy(\.allowsInlineGloss) else { return alignedGloss }
 
         let commonWords = meanings.filter { $0.partOfSpeech != "name" }
         let entries = form.first?.isLowercase == true && !commonWords.isEmpty ? commonWords : meanings
@@ -103,7 +117,22 @@ public struct ReadingVocabulary: Equatable, Sendable {
             return gloss
         }
         let candidates = Set(entries.compactMap(Self.firstGloss))
-        return candidates.count > 1 ? alignedGloss : candidates.first
+        if candidates.count == 1 { return candidates.first }
+        if let alignedGloss { return alignedGloss }
+        return PolishFictionFrequency.likelyEntry(entries, spelling: key).flatMap(Self.firstGloss)
+    }
+
+    func uniqueTranslation(in words: Set<String>) -> String? {
+        var matches = Set<String>()
+        for entry in meanings where entry.partOfSpeech != "name" {
+            for sense in entry.gloss.split(whereSeparator: { $0.isNewline || $0 == "," || $0 == ";" }) {
+                guard let gloss = Self.shortGloss(sense, partOfSpeech: entry.partOfSpeech)?.lowercased(),
+                      gloss.count >= 4, words.contains(gloss) else { continue }
+                matches.insert(gloss)
+                if matches.count > 1 { return nil }
+            }
+        }
+        return matches.first
     }
 
     private static func firstGloss(_ entry: DictionaryMeaning) -> String? {

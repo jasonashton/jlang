@@ -37,4 +37,31 @@ public struct SentenceAlignment: Sendable {
         }
         return result
     }
+
+    // A translation can express the right meaning but drop its source attribute.
+    // Only recover unambiguous, whole-word matches, never position by proximity.
+    public static func supplement(
+        _ aligned: [Int: String], sentence: String, translation: String,
+        vocabulary: [String: ReadingVocabulary]
+    ) -> [Int: String] {
+        guard !vocabulary.isEmpty else { return aligned }
+        let source = WordForms.ranges(in: sentence).map { WordForms.key(for: String(sentence[$0])) }
+        let occurrences = Dictionary(grouping: source.indices, by: { source[$0] })
+        let target = WordForms.ranges(in: translation).map { translation[$0].lowercased() }
+        let claimed = Set(aligned.values.map { $0.lowercased() })
+        let unique = Set(Dictionary(grouping: target, by: { $0 }).filter { $0.value.count == 1 }.keys)
+            .subtracting(claimed)
+        var proposals: [String: [Int]] = [:]
+        for (key, positions) in occurrences {
+            guard positions.count == 1, let index = positions.first, aligned[index] == nil,
+                  let word = vocabulary[key], word.card.status != .learned, word.card.status != .ignored,
+                  let match = word.uniqueTranslation(in: unique) else { continue }
+            proposals[match, default: []].append(index)
+        }
+        var result = aligned
+        for (match, positions) in proposals where positions.count == 1 {
+            result[positions[0]] = match
+        }
+        return result
+    }
 }

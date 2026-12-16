@@ -68,3 +68,10 @@ SHA-256: 6bcd39734d890e415e9104953d6002ba3da453aa10bcd725d40fb891f4e8d501
 PolishFictionFrequency.sqlite preserves the fiction rates per million for
 case-insensitive word forms, normalizes the spellings to NFC, and omits other
 columns. Regenerate with Scripts/build_fiction_frequency.py.
+
+GlossFrequencies.plist aggregates KWJP fiction lemma counts by dictionary
+part of speech for headwords with competing readings. Same attribution and
+CC BY 4.0 license as above. Rebuild with Scripts/build_gloss_frequencies.py
+using the following file, Polish.sqlite and the output plist path.
+https://github.com/ipipan/kwjp100-varia/blob/26d82bd8b906dfed1cfcf8f903b1650b56daeabf/freqlists/kwjp100-slowa-lemma-fikcja.csv.gz
+SHA-256: cd9e6628acfce40837c4e8308031e24c8ffadde6944a52ab26ffacbbaa7000ec

@@ -41,12 +41,16 @@ struct PaginatedReadingView: View {
     @ScaledMetric(relativeTo: .footnote) private var pageFooterHeight = 44
     @ScaledMetric(relativeTo: .body) private var translationHeight = 96
     @State private var pagination: Pagination?
+    @State private var prefetched: PreparedTranslation?
 
     private var chapter: Chapter { book.chapters[position.chapter] }
 
     var body: some View {
         if !showsPage, #available(iOS 18.0, *) {
-            SentenceTranslator(sentence: chapter.sentences[position.sentence]) { panel, aligned, toggle in
+            let next = book.position(after: position).map { book.chapters[$0.chapter].sentences[$0.sentence] }
+            SentenceTranslator(
+                sentence: chapter.sentences[position.sentence], next: next, prefetched: $prefetched, vocabulary: glosses
+            ) { panel, aligned, toggle in
                 reader(translation: panel, alignedGlosses: aligned, toggleTranslation: toggle)
                     .preference(key: SelectedWordGloss.self, value: selectedGloss(in: aligned))
             }
@@ -405,43 +409,63 @@ private enum TranslationPanel: Equatable {
     }
 }
 
+private struct PreparedTranslation {
+    let source: String
+    let text: String
+    let aligned: [Int: String]
+}
+
 @available(iOS 18.0, *)
 private struct SentenceTranslator<Content: View>: View {
     let sentence: String
+    let next: String?
+    @Binding var prefetched: PreparedTranslation?
+    let vocabulary: [String: ReadingVocabulary]
     @ViewBuilder let content: (TranslationPanel, [Int: String], @escaping () -> Void) -> Content
 
     @State private var panel = TranslationPanel.hidden
-    @State private var cached: String?
-    @State private var alignedGlosses: [Int: String] = [:]
+    @State private var cached: PreparedTranslation?
     @State private var configuration: TranslationSession.Configuration?
 
     private let source = Locale.Language(identifier: "pl")
     private let target = Locale.Language(identifier: "en")
 
     var body: some View {
-        content(panel, alignedGlosses, toggle)
+        let preview = cached.map {
+            SentenceAlignment.supplement($0.aligned, sentence: sentence, translation: $0.text, vocabulary: vocabulary)
+        } ?? [:]
+        content(panel, preview, toggle)
             .task(id: panel) {
                 #if !targetEnvironment(simulator)
                 guard #available(iOS 26.4, *), panel == .hidden, cached == nil else { return }
                 // Installed-only sessions cannot prompt for language downloads while reading.
                 let session = TranslationSession(installedSource: source, target: target)
-                if let result = try? await translateAligned(using: session), !Task.isCancelled {
+                if let prefetched, prefetched.source == sentence {
+                    cached = prefetched
+                } else {
+                    guard let result = try? await translateAligned(sentence, using: session), !Task.isCancelled else { return }
                     cached = result
+                }
+                // Keep only the next result. Never apply a late response to a different sentence.
+                if let next, !Task.isCancelled,
+                   let result = try? await translateAligned(next, using: session), !Task.isCancelled {
+                    prefetched = result
                 }
                 #endif
             }
             .translationTask(configuration) { session in
                 guard panel == .working else { return }
                 do {
-                    let result: String
+                    let result: PreparedTranslation
                     if #available(iOS 26.4, *) {
-                        result = try await translateAligned(using: session)
+                        result = try await translateAligned(sentence, using: session)
                     } else {
-                        result = try await session.translate(sentence).targetText
+                        let text = try await session.translate(sentence).targetText
+                        result = PreparedTranslation(source: sentence, text: text, aligned: [:])
                     }
                     guard !Task.isCancelled else { return }
                     cached = result
-                    panel = .result(result)
+                    panel = .result(result.text)
                 } catch {
                     guard !Task.isCancelled else { return }
                     switch error {
@@ -456,14 +480,12 @@ private struct SentenceTranslator<Content: View>: View {
     }
 
     @available(iOS 26.4, *)
-    private func translateAligned(using session: TranslationSession) async throws -> String {
+    private func translateAligned(_ sentence: String, using session: TranslationSession) async throws -> PreparedTranslation {
         let alignment = SentenceAlignment(sentence)
         let response = try await session.translate(alignment.source)
         try Task.checkCancellation()
-        if let translation = response.attributedTargetText {
-            alignedGlosses = alignment.glosses(in: translation)
-        }
-        return response.targetText
+        let aligned = response.attributedTargetText.map(alignment.glosses) ?? [:]
+        return PreparedTranslation(source: sentence, text: response.targetText, aligned: aligned)
     }
 
     private func toggle() {
@@ -474,7 +496,7 @@ private struct SentenceTranslator<Content: View>: View {
             return
         case .hidden, .failed:
             if let cached {
-                panel = .result(cached)
+                panel = .result(cached.text)
                 return
             }
             #if targetEnvironment(simulator)

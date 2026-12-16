@@ -18,6 +18,39 @@ final class SentenceAlignmentTests: XCTestCase {
         XCTAssertNotNil(glosses[1], "Missing alignment in \(translated)")
     }
 
+    func testAmbiguousFormWhileSentenceTranslationIsUnavailable() {
+        let word = ReadingVocabulary(card: WordCard(status: .learning),
+                                     meanings: PolishDictionary.meanings(for: "przechodnie"))
+        XCTAssertEqual(word.wordGloss(for: "przechodnie"), "passer-by")
+        XCTAssertEqual(word.wordGloss(for: "Przechodnie"), "passer-by")
+        XCTAssertEqual(word.wordGloss(for: "przechodnie", alignedGloss: "passersby"), "passersby")
+        XCTAssertEqual(word.wordGloss(for: "przechodnie", alignedGloss: "transitive"), "transitive")
+    }
+
+    func testSentenceEvidenceNeedsOneUnclaimedWholeWordAndOneSourceOccurrence() {
+        let word = ReadingVocabulary(card: WordCard(), meanings: PolishDictionary.meanings(for: "śmieci"))
+        func recover(_ text: String, source: String = "Wyrzuć śmieci.", links: [Int: String] = [:]) -> String? {
+            let result = SentenceAlignment.supplement(links, sentence: source, translation: text,
+                                                      vocabulary: ["śmieci": word])
+            return word.wordGloss(for: "śmieci", alignedGloss: result[1])
+        }
+        XCTAssertEqual(recover("Take out the garbage."), "garbage")
+        XCTAssertEqual(recover("Take out the garbage.", links: [1: "rubbish"]), "rubbish")
+        XCTAssertNil(recover("Take out the garbage.", links: [0: "garbage"]))
+        XCTAssertNil(recover("Trash and garbage."))
+        XCTAssertNil(recover("The garbage in the garbage bin."))
+        XCTAssertNil(recover("Take out the garbage.", source: "Wyrzuć śmieci, śmieci."))
+        XCTAssertNil(recover("Trashcan."))
+    }
+
+    func testCorpusCannotOverrideExactHeadwordOrChooseBetweenUnrelatedSenses() {
+        let data = ReadingVocabulary(card: WordCard(), meanings: PolishDictionary.meanings(for: "dane"))
+        XCTAssertNil(data.wordGloss(for: "dane"))
+        XCTAssertEqual(data.wordGloss(for: "dane", alignedGloss: "data"), "data")
+        let sameLemma = ReadingVocabulary(card: WordCard(), meanings: PolishDictionary.meanings(for: "piec"))
+        XCTAssertNil(sameLemma.wordGloss(for: "piec"))
+    }
+
     func testAdverbWithCompetingAdjectiveForm() {
         let form = "pośpiesznie"
         let word = ReadingVocabulary(card: WordCard(status: .learning), meanings: PolishDictionary.meanings(for: form))
@@ -47,6 +80,15 @@ final class SentenceAlignmentTests: XCTestCase {
         XCTAssertEqual(alignment.glosses(in: split), [:])
         let whole = AttributedString("Please go on ahead.", attributes: attributes)
         XCTAssertEqual(alignment.glosses(in: whole), [:])
+    }
+
+    func testIncompleteDictionaryAnalysisUsesAvailableSentenceMeaning() {
+        let form = "rozgniewanego"
+        let meanings = PolishDictionary.meanings(for: form)
+        XCTAssertFalse(meanings.isEmpty)
+        let word = ReadingVocabulary(card: WordCard(status: .learning), meanings: meanings)
+        XCTAssertNil(word.wordGloss(for: form))
+        XCTAssertEqual(word.wordGloss(for: form, alignedGloss: "angry"), "angry")
     }
 
     func testMissingDictionaryEntryCanUseSentenceMeaningWithoutSavingIt() {
