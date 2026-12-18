@@ -1,7 +1,8 @@
 import Foundation
+import Observation
 import JlangReader
 
-@MainActor
+@Observable @MainActor
 final class LearningTelemetry {
     let recorder: LearningRecorder
 
@@ -10,7 +11,8 @@ final class LearningTelemetry {
     }
     private(set) var reading: UUID?
     var review: UUID?
-    var visit: UUID? { review ?? reading }
+    var practice: UUID?
+    var visit: UUID? { practice ?? review ?? reading }
     private var location: Location?
     private struct Location: Equatable {
         let book: String
@@ -23,7 +25,18 @@ final class LearningTelemetry {
         LearningEvent.key(WordForms.key(for: word), salt: recorder.salt)
     }
 
+    weak var speech: PolishSpeech?
+
     func log(_ action: LearningAction) {
+        guard recorder.enabled, !recorder.clearing else { return }
+        switch action {
+        case .hold(true): speech?.samplePosition("hold")
+        case .reveal: speech?.samplePosition("reveal")
+        case .lookup: speech?.samplePosition("lookup")
+        case .translation("requested"), .translation("cached"): speech?.samplePosition("translation")
+        case .navigation: speech?.samplePosition("navigation")
+        default: break
+        }
         recorder.record(action, visit: visit)
     }
 
@@ -58,8 +71,17 @@ final class LearningTelemetry {
         let revision = mode == .chapter ? session.entry.id : LearningEvent.key(sentences.joined(separator: "\n"), salt: salt)
         log(.presentation(book: session.entry.id, chapter: position.chapter, start: range.lowerBound,
                           end: range.upperBound, mode: mode.rawValue, hidden: hidden ?? (mode == .listen), revision: revision))
+        if mode == .chapter || mode == .page {
+            log(.translationOption(state: "noControl"))
+        } else if #unavailable(iOS 18.0) {
+            log(.translationOption(state: "noControl"))
+        }
         // A scrollable chapter is not evidence that every word was seen.
         guard mode != .chapter else { return }
+        let paragraphs = Set(chapter.paragraphStarts)
+        log(.structureV1(sentences: sentences.indices.map {
+            SentenceFeatures(sentences[$0], paragraphStart: paragraphs.contains($0))
+        }))
         Task {
             let tokens = try? await store.exposureSnapshot(Array(sentences), salt: salt)
             guard recorder.salt == salt else { return }

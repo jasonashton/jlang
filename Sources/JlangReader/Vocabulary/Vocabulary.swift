@@ -86,6 +86,12 @@ public struct ReadingVocabulary: Equatable, Sendable {
     public func wordGloss(
         in sentence: String, words: [Range<String.Index>], at index: Int, alignedGloss: String? = nil
     ) -> String? {
+        resolvedGloss(in: sentence, words: words, at: index, alignedGloss: alignedGloss)?.text
+    }
+
+    public func resolvedGloss(
+        in sentence: String, words: [Range<String.Index>], at index: Int, alignedGloss: String? = nil
+    ) -> (text: String, source: String)? {
         let reflexive = [index - 1, index + 1].contains { neighbor in
             guard words.indices.contains(neighbor), sentence[words[neighbor]].lowercased() == "się" else {
                 return false
@@ -94,17 +100,25 @@ public struct ReadingVocabulary: Equatable, Sendable {
             let right = words[max(neighbor, index)]
             return sentence[left.upperBound..<right.lowerBound].allSatisfy(\.isWhitespace)
         }
-        return wordGloss(for: String(sentence[words[index]]), hasAdjacentReflexivePronoun: reflexive,
+        return resolvedGloss(for: String(sentence[words[index]]), hasAdjacentReflexivePronoun: reflexive,
                          alignedGloss: alignedGloss)
     }
 
     public func wordGloss(
         for form: String, hasAdjacentReflexivePronoun: Bool = false, alignedGloss: String? = nil
     ) -> String? {
+        resolvedGloss(for: form, hasAdjacentReflexivePronoun: hasAdjacentReflexivePronoun,
+                      alignedGloss: alignedGloss)?.text
+    }
+
+    private func resolvedGloss(
+        for form: String, hasAdjacentReflexivePronoun: Bool, alignedGloss: String?
+    ) -> (text: String, source: String)? {
+        let aligned = alignedGloss.map { ($0, "context") }
         guard card.status != .learned, card.status != .ignored else { return nil }
         let saved = card.meaning.split(whereSeparator: \.isNewline).first.map { String($0).collapsedWhitespace } ?? ""
-        if !saved.isEmpty { return saved }
-        guard !meanings.isEmpty, meanings.allSatisfy(\.allowsInlineGloss) else { return alignedGloss }
+        if !saved.isEmpty { return (saved, "saved") }
+        guard !meanings.isEmpty, meanings.allSatisfy(\.allowsInlineGloss) else { return aligned }
 
         let commonWords = meanings.filter { $0.partOfSpeech != "name" }
         let entries = form.first?.isLowercase == true && !commonWords.isEmpty ? commonWords : meanings
@@ -112,7 +126,7 @@ public struct ReadingVocabulary: Equatable, Sendable {
             let reflexive = Set(entries.compactMap { entry in
                 entry.reflexiveGloss.flatMap { Self.shortGloss($0[...], partOfSpeech: entry.partOfSpeech) }
             })
-            if !reflexive.isEmpty { return reflexive.count == 1 ? reflexive.first : alignedGloss }
+            if !reflexive.isEmpty { return reflexive.count == 1 ? reflexive.first.map { ($0, "dictionary") } : aligned }
         }
         // The dictionary also indexes adverbs under their related adjectives.
         // Use the standalone adverb when only adjective forms compete with it.
@@ -123,12 +137,12 @@ public struct ReadingVocabulary: Equatable, Sendable {
            }),
            adverb.headword.compare(form, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame,
            let gloss = Self.firstGloss(adverb) {
-            return gloss
+            return (gloss, "dictionary")
         }
         let candidates = Set(entries.compactMap(Self.firstGloss))
-        if candidates.count == 1 { return candidates.first }
-        if let alignedGloss { return alignedGloss }
-        return PolishFictionFrequency.likelyEntry(entries, spelling: key).flatMap(Self.firstGloss)
+        if candidates.count == 1 { return candidates.first.map { ($0, "dictionary") } }
+        if let aligned { return aligned }
+        return PolishFictionFrequency.likelyEntry(entries, spelling: key).flatMap(Self.firstGloss).map { ($0, "frequency") }
     }
 
     func uniqueTranslation(in words: Set<String>) -> String? {

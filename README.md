@@ -64,11 +64,17 @@ User data starts in `Application Support/jlang/`. After a restore, `Application 
 
 Full attribution and dataset checksums are recorded in [Sources/JlangReader/Dictionary/NOTICE.txt](Sources/JlangReader/Dictionary/NOTICE.txt).
 
+## Listening practice
+
+Open Library → Study → Listening practice and choose a book. Each session samples up to five short passages from anywhere before your bookmark, including skipped pages. Finished books use the whole book. Listening keeps your place.
+
+Play the Polish audio first. Your selected voice provider handles playback, so choosing ElevenLabs sends passage text to that service. Questions use Apple’s on-device Polish-to-English translation and English Foundation Models on iOS 26.4 or later. Enable Apple Intelligence and download both translation languages when prompted. The model generates three options and a supporting quote. A second session checks the shuffled choices. Generation can fail or make mistakes. Use “Question seems wrong” to exclude a result, or replay and read the Polish transcript without a question.
+
 ## Learning data
 
 Settings → Data → Learning data controls the local journal. Collection starts enabled and retains events until cleared. Pausing or clearing the journal preserves your library, vocabulary, study totals and FSRS history. The journal lives in `telemetry/events.sqlite` under the active directory. It is excluded from system backup and included as JSONL in whole-app ZIPs. The app does not send these events to an analytics service.
 
-Choose **Prepare export**, then **Share JSONL file** to save a copy. The file contains study times, book fingerprints, reading positions and pseudonymous word identifiers. Treat it as private. To summarize it locally with Python 3, run `python3 Scripts/summarize_learning.py /path/to/export.jsonl`. See the [event format and interpretation](docs/specs/learning-telemetry.md#export-format) for details.
+Choose **Prepare export**, then **Share JSONL file** to save a copy. The file contains study times, book fingerprints, reading positions, possible grammatical forms, review state, and coded word and family identifiers. Treat it as private. To summarize it locally with Python 3, run `python3 Scripts/summarize_learning.py /path/to/export.jsonl`. See the [event format and interpretation](docs/specs/learning-telemetry.md#export-format) and [passive report guide](Scripts/learning-report.md) for details.
 
 ## Backup & Restore
 

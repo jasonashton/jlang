@@ -43,6 +43,107 @@ BREAK = ("scene", {"active": False})
 
 
 class TelemetryTests(unittest.TestCase):
+    def test_book_practice_keeps_first_listens_separate(self):
+        start = [("listeningPractice", {}), play("a", "practice"), FINISH, ("practiceQuestion", {"state": "ready"})]
+        answer = ("practiceAnswer", dict(choice=1, correct=1, plays=1, transcript=False))
+        unsure = ("practiceAnswer", dict(correct=0, plays=1, transcript=True))
+        report = summarize(rows(*start, answer)
+                           + rows(*start, answer, ("practiceFlagged", {}), visit="bad")
+                           + rows(*start, REVEAL, unsure, visit="text")
+                           + rows(*start, play("b", "practice"), audio("b", "stopped"), answer, visit="retry")
+                           + rows(*start, BREAK, answer, visit="gap"))
+        result = report["listening_practice"]
+        self.assertEqual(result["first_listen_answered"], 1)
+        self.assertEqual(result["first_listen_correct"], 1)
+        self.assertEqual(result["flagged"], 1)
+        self.assertEqual(result["transcript_unsure"], 1)
+        self.assertEqual(result["replay_or_restart_correct"], 1)
+        self.assertEqual(result["interrupted"], 1)
+        self.assertEqual(report["coverage"].get("orphan_visits", 0), 0)
+        self.assertEqual(report["coverage"]["presentations"], 0)
+
+    def test_prior_family_and_time_use_only_earlier_presentations(self):
+        first = ("familiarity", {"tokens": [dict(key=k, families=["family"], status="learned")
+                                           for k in ("a", "b")]})
+        later = ("familiarity", {"tokens": [dict(key="a", families=["family"], status="learned",
+                                                review={"lastReview": 1736121600000})]})
+        report = summarize(rows(sentence(), first, ADVANCE) +
+                           rows(sentence(location=1), later, ADVANCE, visit="later", day=1))
+        history = report["token_history"]
+        self.assertEqual(history["counts"]["possible_related_form_seen"], 1)
+        self.assertEqual(history["counts"]["no_related_form_observed"], 2)
+        for name in ("since_review", "since_presentation"):
+            self.assertEqual(history["seconds"][name], {"median": 86400, "n": 1})
+
+    def test_session_gap_excludes_apparently_unassisted_completion(self):
+        events = rows(sentence(), KNOWN, ADVANCE)
+        events[-1]["sequence"] = 5
+        result = summarize(events)
+        self.assertEqual(result["coverage"]["missing_sequence_numbers"], 3)
+        self.assertEqual(result["coverage"]["visits_crossing_gaps"], 1)
+        self.assertEqual(result["counts"]["no_recorded_help"], 0)
+        self.assertEqual(result["weekly"], [])
+
+    def test_navigation_intent_precedes_committed_departure(self):
+        report = summarize(rows(*START, FINISH, ("navigation", {"intent": "next"}), ADVANCE))
+        self.assertEqual(report["counts"]["navigation_next"], 1)
+        self.assertEqual(report["seconds"]["listen_to_navigation_intent"]["median"], 1)
+        self.assertEqual(report["seconds"]["listen_to_advance"]["median"], 2)
+
+    def test_options_do_not_count_as_help(self):
+        options = ("helpOptions", dict(indices=[0], sources=["saved"], ready=True))
+        drawn = ("renderedGloss", dict(indices=[0], sources=["saved"]))
+        report = summarize(rows(sentence(), options, ADVANCE, drawn)
+                           + rows(sentence(), options, drawn, ADVANCE, visit="b", day=1)
+                           + rows(("loss", {"count": 4}), visit=None))
+        self.assertEqual(report["counts"]["gloss_available"], 2)
+        self.assertEqual(report["counts"]["gloss_drawn_saved"], 1)
+        self.assertEqual(report["counts"]["no_recorded_help"], 1)
+        self.assertEqual(report["coverage"]["reported_drops"], 4)
+
+    def test_first_listen_to_next_action(self):
+        for tail, metric in [
+            ([ADVANCE], "advance"), ([REVEAL, ADVANCE], "reveal"),
+            ([play("b"), ADVANCE], "replay_request"), ([HOLD], "hold"),
+            ([("translation", {"state": "requested"}), TRANSLATE], "translation"),
+        ]:
+            report = summarize(rows(*START, FINISH, *tail))
+            self.assertEqual(report["seconds"]["listen_to_" + metric], {"n": 1, "median": 1})
+        for actions in [
+            [*START, HOLD, FINISH, ADVANCE], [*START, FINISH, BREAK, ADVANCE],
+            [*START, FINISH, ("departure", {"reason": "automatic"})],
+            [*START, FINISH], [*START, ADVANCE, FINISH],
+        ]:
+            self.assertFalse(any(k.startswith("listen_to_") for k in summarize(rows(*actions))["seconds"]))
+
+    def test_candidate_order_ambiguity_and_missing_grammar(self):
+        for tags, expected, coverage in [
+            ([["third.dat"], ["verb"]], "before_verb", "covered"),
+            ([["verb"], ["third.dat"], []], "after_verb", "partial"),
+            ([["verb"], ["third.dat", "noun.gen"]], "unresolved", "covered"),
+            ([["verb"], ["third.acc"]], "no_dative_candidate", "covered"),
+        ]:
+            snapshot = tokens(*(["learned"] * len(tags)))
+            for token, candidates in zip(snapshot[1]["tokens"], tags):
+                token["grammarV1"] = candidates
+            group = summarize(rows(sentence(), snapshot, ADVANCE))["sentence_groups"][0]
+            self.assertEqual(group["dative_order"], expected)
+            self.assertEqual(group["grammar_coverage"], coverage)
+            self.assertEqual(group["third_person_pronoun"], "candidate")
+        old = summarize(rows(sentence(), KNOWN, ADVANCE))["sentence_groups"][0]
+        self.assertEqual(old["dative_order"], "unavailable")
+
+    def test_preceding_sentence_count_resets_after_break_and_jump(self):
+        events = []
+        for i, position in enumerate([0, 1, 2, 3, 4, 8]):
+            visit = rows(sentence(location=position), BREAK if i == 3 else KNOWN, ADVANCE, visit=str(i))
+            for row in visit:
+                row["sequence"] += i * 3
+            events.extend(visit)
+        groups = summarize(events)["sentence_groups"]
+        counts = {g["preceding_sentences"]: g["counts"]["visits"] for g in groups}
+        self.assertEqual(counts, {"0": 3, "1-2": 2, "3+": 1})
+
     def test_hold_is_first_help_and_not_an_unaided_advance(self):
         result = summarize(rows(*START, HOLD, ("hold", {"active": False}), FINISH, ADVANCE))
         self.assertEqual(result["weekly"][0]["seconds"]["first_help"], {"median": 3, "n": 1})

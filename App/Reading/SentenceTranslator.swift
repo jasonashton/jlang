@@ -49,11 +49,25 @@ struct SentenceTranslator<Content: View>: View {
     private let source = Locale.Language(identifier: "pl")
     private let target = Locale.Language(identifier: "en")
 
+    private struct Availability: Equatable {
+        let visit: UUID?
+        let cached: Bool
+    }
+
     var body: some View {
         let preview = cached.map {
             SentenceAlignment.supplement($0.aligned, sentence: sentence, translation: $0.text, vocabulary: vocabulary)
         } ?? [:]
         content(panel, preview, toggle)
+            .onChange(of: Availability(visit: library.telemetry.reading, cached: cached != nil), initial: true) { _, value in
+                guard let visit = value.visit else { return }
+                #if targetEnvironment(simulator)
+                let state = "simulatorUnavailable"
+                #else
+                let state = value.cached ? "cached" : "uncached"
+                #endif
+                library.telemetry.recorder.record(.translationOption(state: state), visit: visit)
+            }
             .onChange(of: panel) { _, new in
                 let state: String
                 switch new {
@@ -105,6 +119,7 @@ struct SentenceTranslator<Content: View>: View {
                     switch error {
                     case TranslationError.unsupportedSourceLanguage, TranslationError.unsupportedTargetLanguage,
                          TranslationError.unsupportedLanguagePairing:
+                        library.telemetry.recorder.record(.translationOption(state: "unsupported"), visit: origin)
                         panel = .failed("Polish–English translation is unavailable on this device.")
                     default:
                         panel = .failed("Translation couldn’t finish. Try again to download any missing languages.")

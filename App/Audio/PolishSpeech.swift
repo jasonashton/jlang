@@ -52,6 +52,7 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
     init(telemetry: LearningTelemetry) {
         self.telemetry = telemetry
         super.init()
+        telemetry.speech = self
     }
 
     enum Target: Equatable {
@@ -60,6 +61,7 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         case readingChapter
         case word(UUID)
         case reviewWord
+        case practice
         case reviewSentence
         case preview
         case applePreview
@@ -124,6 +126,7 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         case .readingChapter: kind = "chapter"
         case .word: kind = "word"
         case .reviewWord: kind = "reviewWord"
+        case .practice: kind = "practice"
         case .reviewSentence: kind = "reviewSentence"
         case .preview, .applePreview, .elevenLabsPreview: return
         }
@@ -132,6 +135,16 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         telemetry.log(.playback(id: id, target: kind, automatic: automatic, provider: provider.rawValue,
                                 voice: voice.map { LearningEvent.key($0, salt: telemetry.recorder.salt) },
                                 speed: speed.rawValue))
+    }
+
+    @ObservationIgnored private var spokenRanges: [NSRange] = []
+    @ObservationIgnored private var spokenIndex: Int?
+
+    func samplePosition(_ trigger: String) {
+        guard let trace, trace.visit != nil, trace.visit == telemetry.visit else { return }
+        let position = usesElevenLabs ? elevenLabs.position : nil
+        telemetry.recorder.record(.audioPosition(id: trace.id, token: spokenIndex, seconds: position?.seconds,
+                                                  duration: position?.duration, trigger: trigger), visit: trace.visit)
     }
 
     private func audio(_ state: String) {
@@ -155,6 +168,7 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
             elevenLabs.play(text: text, speed: speed, onReady: { [weak self] playing in
                 self?.isLoading = false
                 self?.audio(playing ? "started" : "readyPaused")
+                self?.samplePosition("ready")
             }) { [weak self] result in
                 guard let self else { return }
                 switch result {
@@ -187,6 +201,9 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
         utterance.rate = speed.rate
+        if trace != nil, telemetry.recorder.enabled {
+            spokenRanges = WordForms.ranges(in: text).map { NSRange($0, in: text) }
+        }
         utteranceID = ObjectIdentifier(utterance)
         self.completion = completion
         playing = target
@@ -219,6 +236,7 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
 
     func stop(_ target: Target? = nil, reportsCancellation: Bool = true) {
         guard let playing, target == nil || playing == target else { return }
+        samplePosition("stop")
         audio(reportsCancellation ? "stopped" : "interrupted")
         let wasElevenLabs = usesElevenLabs
         let callback = clearPlayback()
@@ -243,6 +261,16 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
         if failure?.target == target { failure = nil }
     }
 
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                      willSpeakRangeOfSpeechString range: NSRange,
+                                      utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in
+            guard let self, utteranceID == id else { return }
+            spokenIndex = spokenRanges.firstIndex { NSIntersectionRange($0, range).length > 0 }
+        }
+    }
+
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
@@ -261,6 +289,8 @@ final class PolishSpeech: NSObject, AVSpeechSynthesizerDelegate {
 
     private func clearPlayback() -> ((Bool) -> Void)? {
         trace = nil
+        spokenIndex = nil
+        spokenRanges = []
         let callback = completion
         completion = nil
         playing = nil
