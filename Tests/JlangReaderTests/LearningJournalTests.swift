@@ -97,6 +97,80 @@ final class LearningJournalTests: XCTestCase {
         print("Synthetic study hour (360 batches): \(stats.bytes) bytes, \(duration) for capture and persistence")
     }
 
+    func testFamilyAndReviewEvidenceSurvivesExportAndRestore() async throws {
+        let directory = try TestFixtures.makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LibraryStore(directory: directory)
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        try await store.saveWordCard(WordCard(meaning: "private definition", status: .learning), for: "psa")
+        let cards = try await store.reviewCards(for: "psa")
+        let first = try await store.gradeReview(XCTUnwrap(cards.first), .recalled, id: UUID(), on: date)
+        let sentence = "— Pies, nie psa?"
+        let tokens = try await store.exposureSnapshot([sentence], salt: UUID())
+        let other = try await store.exposureSnapshot([sentence], salt: UUID())
+        XCTAssertEqual(tokens.count, 3)
+        let families = try XCTUnwrap(tokens[0].families)
+        XCTAssertFalse(Set(families).isDisjoint(with: try XCTUnwrap(tokens[2].families)))
+        XCTAssertNotEqual(families, other[0].families)
+        XCTAssertFalse(try XCTUnwrap(tokens[2].morphologyV1).isEmpty)
+        XCTAssertEqual(tokens[2].review?.lastReview, date)
+        XCTAssertEqual(tokens[2].review?.lastGrade, .recalled)
+        XCTAssertEqual(tokens[2].review?.due, first.due)
+        let features = SentenceFeatures(sentence, paragraphStart: true)
+        XCTAssertTrue(features.question && features.dialogueDash && features.paragraphStart)
+        XCTAssertEqual(features.negations, [1])
+        XCTAssertEqual(features.capitals, [0])
+        XCTAssertEqual(features.commas, 1)
+        let actions: [LearningAction] = [
+            .structureV1(sentences: [features]), .familiarity(tokens: tokens),
+            .navigation(intent: "search", chapter: 0, sentence: 12),
+            .audioPosition(id: UUID(), token: 1, seconds: nil, duration: nil, trigger: "hold"),
+            .helpOptions(start: 0, ready: true, indices: [2], sources: ["saved"], highlights: true),
+            .translationOption(state: "cached"), .renderedGloss(start: 0, indices: [2], sources: ["saved"]),
+            .loss(count: 1)
+        ]
+        let journal = LearningJournal(directory: directory)
+        let file = directory.appending(path: "export.jsonl")
+        try await journal.append(actions.enumerated().map { i, action in
+            LearningEvent(session: UUID(), sequence: i, date: date, elapsed: 0, build: "test",
+                          cutoff: .midnight, visit: nil, action: action)
+        })
+        try await journal.export(to: file)
+        let original = try Data(contentsOf: file)
+        for value in ["private definition", #""pies""#, #""psa""#, sentence] {
+            XCTAssertFalse(String(decoding: original, as: UTF8.self).contains(value))
+        }
+        try await journal.clear()
+        let count = try await journal.restore(from: file)
+        XCTAssertEqual(count, actions.count)
+        try await journal.export(to: file)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testGlossProvenanceFollowsActualResolution() {
+        let text = "psa"
+        let ranges = WordForms.ranges(in: text)
+        let entries = PolishDictionary.meanings(for: text)
+        func source(_ card: WordCard, _ meanings: [DictionaryMeaning]) -> String? {
+            ReadingVocabulary(card: card, meanings: meanings)
+                .resolvedGloss(in: text, words: ranges, at: 0, alignedGloss: "dog")?.source
+        }
+        XCTAssertEqual(source(WordCard(), []), "context")
+        XCTAssertEqual(source(WordCard(), entries), "dictionary")
+        XCTAssertEqual(source(WordCard(meaning: "dog"), entries), "saved")
+        XCTAssertNil(source(WordCard(status: .learned), entries))
+    }
+
+    func testGrammarCapturesAlternativesAndReadsOlderSnapshots() async throws {
+        let directory = try TestFixtures.makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LibraryStore(directory: directory)
+        let tokens = try await store.exposureSnapshot(["Dał mu rower. Bratu. Qqqxyz."], salt: UUID())
+        XCTAssertEqual(tokens.map(\.grammarV1), [["verb"], ["third.dat"], ["noun.acc", "noun.nom"], ["noun.dat"], []])
+        let old = Data(#"{"key":"hash","status":"learned","reviews":0}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(TokenExposure.self, from: old).grammarV1)
+    }
+
     func testSnapshotIsHistoricalAndExportContainsNoText() async throws {
         let directory = try TestFixtures.makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -128,6 +202,13 @@ final class LearningJournalTests: XCTestCase {
             XCTFail("Expected an unavailable journal")
         } catch {
             XCTAssertEqual(recorder.dropped, 1)
+        try FileManager.default.removeItem(at: blocker)
+        recorder.record(.answerShown)
+        let export = directory.appending(path: "recovered.jsonl")
+        try await recorder.export(to: export)
+        let rows = try String(contentsOf: export, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.first?.contains(#""loss":{"count":1}"#) == true)
         }
     }
 }

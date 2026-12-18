@@ -90,6 +90,9 @@ final class ElevenLabsPlayback: NSObject, AVAudioPlayerDelegate {
 
     private var request: Task<Void, Never>?
     private var player: AVAudioPlayer?
+    var position: (seconds: Double, duration: Double)? {
+        player.map { ($0.currentTime, $0.duration) }
+    }
     private var isPaused = false
     private var ownsAudioSession = false
     private var completion: ((Result<Void, Error>) -> Void)?

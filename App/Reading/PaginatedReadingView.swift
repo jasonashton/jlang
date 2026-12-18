@@ -94,6 +94,7 @@ struct PaginatedReadingView: View {
                             highlightsUnknownWords: highlightsUnknownWords,
                             wordMarks: wordMarks,
                             glosses: glosses,
+                            showGlosses: isHolding,
                             alignedGlosses: alignedGlosses,
                             selectedWord: selectedWord,
                             openWord: openWord

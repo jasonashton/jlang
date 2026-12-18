@@ -97,6 +97,16 @@ public actor LibraryStore {
         try catalog.books()
     }
 
+    public func listeningPassages(for id: String) throws -> [ListeningPassage] {
+        guard let entry = try catalog.books().first(where: { $0.id == id }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let url = catalog.bookDirectory(id).appending(path: "text.json")
+        let book = try JSONDecoder().decode(Book.self, from: Data(contentsOf: url))
+        let boundary = entry.finishedAt == nil ? entry.sentenceNumber : book.sentenceCount + 1
+        return ListeningPassage.passages(in: book, before: boundary)
+    }
+
     public func resume() throws -> ReadingSession? {
         try migrateActivityIfNeeded()
         return try catalog.resume()
@@ -169,11 +179,19 @@ public actor LibraryStore {
         let cards = try wordCards(forSpellings: Set(forms))
         let activity = try study.loadActivity()
         let history = try review.loadHistory()
+        let grammar = PolishDictionary.grammarCandidates(for: Set(forms), salt: salt)
+        let rates = try? PolishFictionFrequency.rates(for: Set(forms))
         return forms.map { form in
             let count = activity.wordEncounters?[form] ?? (activity.encounteredForms?.contains(form) == true ? nil : 0)
-            return TokenExposure(key: LearningEvent.key(form, salt: salt),
-                                 status: cards[form]?.status ?? .unencountered, encounters: count,
-                                 reviews: history.entries[form]?.events.count ?? 0)
+            let entry = history.entries[form]
+            let analysis = grammar?[form]
+            return TokenExposure(
+                key: LearningEvent.key(form, salt: salt), status: cards[form]?.status ?? .unencountered,
+                encounters: count, reviews: entry?.events.count ?? 0, grammarV1: analysis?.cues,
+                morphologyV1: analysis?.tags, families: analysis?.families,
+                frequencyBand: rates?[form].map { Int(floor(log10(max(0.01, $0)))) },
+                wasLearning: cards[form]?.wasLearning, review: entry.map(ReviewSnapshot.init)
+            )
         }
     }
 

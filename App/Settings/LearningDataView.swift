@@ -28,7 +28,7 @@ struct LearningDataView: View {
                     Text("Couldn’t save \(recorder.dropped) events this session.").foregroundStyle(.orange)
                 }
             } footer: {
-                Text("Records reading, help, playback and review activity on this device until cleared. The local database is excluded from Apple device backups. Every jlang backup ZIP includes learning events as JSONL. Pausing leaves your study stats and review schedule unchanged.")
+                Text("Records reading, possible grammatical forms, help, playback and review activity on this device until cleared. The local database is excluded from Apple device backups. Every jlang backup ZIP includes learning events as JSONL. Pausing leaves your study stats and review schedule unchanged.")
             }
             .listRowBackground(Paper.surface)
             Section {
@@ -40,7 +40,7 @@ struct LearningDataView: View {
                 }
                 Button("Clear learning data", role: .destructive) { confirmClear = true }
             } footer: {
-                Text("Exports include timestamps, book identifiers and coded word patterns that can reveal your study habits. They exclude book text, audio, notes and credentials.")
+                Text("Exports include timestamps, book identifiers, review state and coded word-family patterns that can reveal your study habits. They exclude book text, audio, notes and credentials.")
             }
             .listRowBackground(Paper.surface)
         }

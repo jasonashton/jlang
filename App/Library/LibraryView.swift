@@ -18,6 +18,7 @@ struct LibraryView: View {
 
     @Environment(BackupManager.self) private var backups
     @AppStorage(AppStorageKeys.appAppearance) private var appearance = AppAppearance.dark
+    @State private var showListening = false
     @State private var showRestore = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -40,6 +41,9 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity)
         }
         .accessibilityIdentifier("library")
+        .sheet(isPresented: $showListening) {
+            ListeningPracticeView(books: books)
+        }
         .sheet(isPresented: $showRestore) {
             NavigationStack {
                 BackupView().toolbar {
@@ -131,6 +135,9 @@ struct LibraryView: View {
                     .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("libraryStudyProgress")
+                Divider()
+                studyLink("Listening practice", icon: "headphones") { showListening = true }
+                    .accessibilityIdentifier("openListeningPractice")
                 Divider()
                 studyLink("Review", icon: "rectangle.on.rectangle", action: showReview)
                     .accessibilityIdentifier("openReview")

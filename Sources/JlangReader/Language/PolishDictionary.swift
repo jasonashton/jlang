@@ -52,6 +52,78 @@ public enum PolishDictionary {
     private static let dictionaryDB = SQLiteDatabase.bundled(resource: "Polish")
     private static let grammarDB = SQLiteDatabase.bundled(resource: "PolishGrammar")
 
+    // Unlike gloss lookup, include all matching entries from both spelling indexes.
+    // Never choose a parse from the spelling alone or export entry IDs or lemmas.
+    struct Analysis {
+        let cues: [String]
+        let tags: [String]
+        let families: [String]
+    }
+
+    static func grammarCandidates(for spellings: Set<String>, salt: UUID) -> [String: Analysis]? {
+        guard let dictionaryDB, let grammarDB else { return nil }
+        do {
+            let entries = try dictionaryDB.read { connection in
+                let query = try connection.prepare("""
+                    SELECT entries.id, entries.headword, entries.part FROM entries JOIN (
+                        SELECT entry_id FROM forms WHERE spelling = ?1
+                        UNION SELECT entry_id FROM sgjp_forms WHERE spelling = ?1
+                    ) AS matches ON matches.entry_id = entries.id
+                    """)
+                var ids: [String: [(Int64, String)]] = [:]
+                for spelling in spellings {
+                    query.reset()
+                    try query.bind(spelling, at: 1)
+                    while query.step() {
+                        guard let lemma = query.string(at: 1), let part = query.string(at: 2) else { continue }
+                        ids[spelling, default: []].append((Int64(query.int(at: 0)), "family/\(part)/\(lemma)"))
+                    }
+                }
+                return ids
+            }
+            return try grammarDB.read { connection in
+                let query = try connection.prepare("""
+                    SELECT tags.value FROM analyses JOIN tags ON tags.id = analyses.tag_id
+                    WHERE analyses.entry_id = ? AND analyses.spelling = ?
+                    """)
+                var results: [String: Analysis] = [:]
+                for spelling in spellings {
+                    var candidates = Set<String>(), tags = Set<String>()
+                    let matches = entries[spelling] ?? []
+                    for (id, _) in matches {
+                        query.reset()
+                        try query.bind(id, at: 1)
+                        try query.bind(spelling, at: 2)
+                        while query.step() {
+                            if let tag = query.string(at: 0) {
+                                tags.insert(tag)
+                                candidates.formUnion(grammarCues(tag))
+                            }
+                        }
+                    }
+                    let keys = Set(matches.map { LearningEvent.key($0.1, salt: salt) })
+                    results[spelling] = Analysis(cues: candidates.sorted(), tags: tags.sorted(), families: keys.sorted())
+                }
+                return results
+            }
+        } catch { return nil }
+    }
+
+    private static func grammarCues(_ tag: String) -> [String] {
+        let fields = tag.split(separator: ":")
+        let part: String
+        switch fields.first {
+        case "subst", "depr": part = "noun"
+        case "ppron3": part = "third"
+        case "ppron12", "siebie": part = "pronoun"
+        case "fin", "praet", "bedzie", "impt", "imps": return ["verb"]
+        default: return ["other"]
+        }
+        let cases = fields.dropFirst().flatMap { $0.split(separator: ".") }
+            .filter { ["nom", "gen", "dat", "acc", "inst", "loc", "voc"].contains($0) }
+        return cases.isEmpty ? [part] : cases.map { part + "." + $0 }
+    }
+
     public static func inflections(for spelling: String, entry: DictionaryMeaning) -> [String] {
         guard let grammarDB else { return [] }
         let sql = """

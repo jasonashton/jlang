@@ -1,5 +1,6 @@
 """Summarize one jlang JSONL export or whole-app ZIP without unpacking books."""
 import argparse
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import datetime, timezone, timedelta
 import hashlib
@@ -82,7 +83,9 @@ class ReadingWindow:
         self.playback = within(v.indices["playback"])
         self.listens = [i for i in self.playback if v.data[i]["target"] == "listening"]
         self.translations = within(v.matching("translation", "state", "visible"))
-        self.glosses = within(v.indices["gloss"])
+        self.glosses = within(v.indices["gloss"] + v.indices["renderedGloss"])
+        self.options = within(v.indices["helpOptions"])
+        self.navigation = within(v.indices["navigation"])
         self.lookups = within(v.indices["lookup"])
         self.reveals = within(v.indices["reveal"])
         holds = within(v.matching("hold", "active", True))
@@ -105,6 +108,35 @@ class History:
         self.modes = defaultdict(set)
         self.ranges = defaultdict(set)
         self.visible_locations = set()
+        self.last_seen = {}
+        self.family_forms = defaultdict(set)
+        self.token_counts = Counter()
+        self.intervals = defaultdict(list)
+
+    def token_history(self, tokens, date):
+        # Update only after the whole presentation, so repetitions cannot prime each other.
+        for token in tokens or []:
+            key = token["key"]
+            self.token_counts["positions"] += 1
+            if key in self.last_seen:
+                self.intervals["since_presentation"].append((date - self.last_seen[key]) / 1000)
+            else:
+                self.token_counts["no_prior_presentation"] += 1
+            review = token.get("review", {})
+            if "lastReview" in review and review["lastReview"] <= date:
+                self.intervals["since_review"].append((date - review["lastReview"]) / 1000)
+            if "families" not in token:
+                self.token_counts["family_unavailable"] += 1
+            elif not token["families"]:
+                self.token_counts["no_family_match"] += 1
+            elif any(len(self.family_forms[f]) > int(key in self.family_forms[f]) for f in token["families"]):
+                self.token_counts["possible_related_form_seen"] += 1
+            else:
+                self.token_counts["no_related_form_observed"] += 1
+        for token in tokens or []:
+            self.last_seen[token["key"]] = date
+            for family in token.get("families", []):
+                self.family_forms[family].add(token["key"])
 
     def observe(self, p, tokens, window):
         book = (p["book"], p["chapter"])
@@ -129,7 +161,46 @@ class History:
         return encounter, tuple(sorted(prior)), prior_visible
 
 
-def listening(visit, window):
+def grammar_features(tokens):
+    if not tokens or any(t.get("grammarV1") is None for t in tokens):
+        return ("unavailable",) * 3
+    cues = [t["grammarV1"] for t in tokens]
+    coverage = "partial" if any(not c for c in cues) else "covered"
+    third = any(tag.startswith("third.") for options in cues for tag in options)
+    datives = [i for i, options in enumerate(cues) if any(tag.endswith(".dat") for tag in options)]
+    verbs = [i for i, options in enumerate(cues) if "verb" in options]
+    if not datives:
+        order = "no_dative_candidate"
+    elif len(datives) != 1 or len(verbs) != 1 or any(len(cues[i]) != 1 for i in datives + verbs):
+        order = "unresolved"
+    else:
+        order = "before_verb" if datives[0] < verbs[0] else "after_verb"
+    return coverage, "candidate" if third else "none_observed", order
+
+
+class ReadingRun:
+    """Count adjacent, uninterrupted advances within one session, chapter and mode."""
+
+    def __init__(self):
+        self.expected = None
+        self.depth = 0
+
+    def observe(self, v, window):
+        p = v.first("presentation")
+        row = v.rows[window.start]
+        key = (row["session"], p["book"], p["chapter"], p["mode"])
+        if self.expected != (key, p["start"], row["sequence"]):
+            self.depth = 0
+        prior = self.depth
+        self.expected = None
+        if (window.completed and not window.interrupted and p["mode"] not in ("Page", "Chapter")
+                and v.data[window.end]["reason"] in ("advance", "automatic")):
+            self.expected = (key, p["end"], v.rows[window.end]["sequence"] + 1)
+            self.depth += 1
+        return "0" if prior == 0 else "1-2" if prior < 3 else "3+"
+
+
+def listening(visit, window, durations):
     """Match lifecycle events to an individual request before comparing times."""
     result = Counter(temporary_text_access=int(bool(window.peeks)),
                      permanent_reveal=int(bool(window.reveals)))
@@ -158,6 +229,20 @@ def listening(visit, window):
         return result
     finish = first["completed"][0]
     result["completed_first_listens"] += 1
+    # Measure the next observable action only after an uninterrupted, unaided first play.
+    actions = window.help_at + [i for i in window.playback if i != requests[0]] + visit.indices["translation"]
+    actions = [i for i in actions if window.start < i < end]
+    if not window.interrupted and (not actions or min(actions) > finish):
+        if actions:
+            next_index = min(actions)
+            kind = next(iter(visit.rows[next_index]["action"]))
+            if kind == "playback":
+                kind = "replay_request" if next_index in requests else "other_audio"
+            durations["listen_to_" + kind] = visit.seconds(finish, next_index)
+        elif window.completed and visit.data[end]["reason"] in ("advance", "finish"):
+            if window.navigation and finish < window.navigation[0]:
+                durations["listen_to_navigation_intent"] = visit.seconds(finish, window.navigation[0])
+            durations["listen_to_advance"] = visit.seconds(finish, end)
     reveal = min([end] + window.peeks + window.reveals)
     result["held_before_completion"] = int(any(i < finish for i in window.peeks))
     result["revealed_before_completion"] = int(any(i < finish for i in window.reveals))
@@ -235,14 +320,48 @@ def review(v, counts, times, history, grades, reviews):
     times["reveal_to_grade"].append(v.seconds(reveal, end))
 
 
+def practice_result(v, totals, boundaries):
+    totals["started"] += 1
+    if v.indices["practiceQuestion"]:
+        totals[v.first("practiceQuestion")["state"]] += 1
+    if v.indices["practiceFlagged"]:
+        totals["flagged"] += 1
+        return
+    if not v.indices["practiceAnswer"]:
+        totals["unanswered"] += 1
+        return
+    end = v.indices["practiceAnswer"][0]
+    start = v.indices["listeningPractice"][0]
+    if (v.interrupted(start, end)
+            or bisect_right(boundaries, v.rows[start]["sequence"]) < bisect_right(boundaries, v.rows[end]["sequence"])):
+        totals["interrupted"] += 1
+        return
+    answer = v.data[end]
+    requests = [v.data[i]["id"] for i in v.indices["playback"]
+                if start < i < end and v.data[i]["target"] == "practice"]
+    completed = [v.data[i]["id"] for i in v.indices["audio"]
+                 if start < i < end and v.data[i]["state"] == "completed" and v.data[i]["id"] in requests]
+    if not completed or len(completed) != answer["plays"]:
+        totals["unconfirmed"] += 1
+        return
+    kind = "transcript" if answer["transcript"] else "first_listen" if len(requests) == 1 else "replay_or_restart"
+    totals[kind + "_answered"] += 1
+    totals[kind + "_correct"] += int(answer.get("choice") == answer["correct"])
+    totals[kind + "_unsure"] += int(answer.get("choice") is None)
+
+
 def summarize(events):
     visits = defaultdict(list)
     counts, positions = Counter(), Counter()
+    practice = Counter()
     history = History()
+    run = ReadingRun()
     groups, weekly = defaultdict(Group), defaultdict(Group)
     known, grades, reviews = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     times = defaultdict(list)
     sessions, ids = set(), set()
+    sequences = defaultdict(list)
+    gaps = defaultdict(list)
     coverage = Counter()
     modes, kinds = Counter(), Counter()
     for row in events:
@@ -253,11 +372,29 @@ def summarize(events):
             continue
         ids.add(row["id"])
         sessions.add(row["session"])
-        kinds[next(iter(row["action"]))] += 1
+        kind, payload = next(iter(row["action"].items()))
+        kinds[kind] += 1
+        session, seq = row["session"], row["sequence"]
+        sequences[session].append(seq)
+        if kind == "loss" or (kind == "collection" and not payload["enabled"]):
+            gaps[session].append(seq)
+        if kind == "loss":
+            coverage["reported_drops"] += payload["count"]
+        if kind == "collection" and not payload["enabled"]:
+            coverage["pauses"] += 1
         if row.get("visit"):
             visits[row["visit"]].append(row)
         else:
             coverage["without_visit"] += 1
+
+    for session, values in sequences.items():
+        values.sort()
+        for previous, current in zip(values, values[1:]):
+            if current > previous + 1:
+                coverage["missing_sequence_numbers"] += current - previous - 1
+                gaps[session].append(current)
+    for boundaries in gaps.values():
+        boundaries.sort()
 
     def visit_order(rows):
         anchor = next((r for r in rows if "presentation" in r["action"] or "prompt" in r["action"]), rows[0])
@@ -268,6 +405,9 @@ def summarize(events):
         idx = v.indices
         requested = {v.data[i]["id"] for i in idx["playback"]}
         coverage["unmatched_audio_events"] += sum(v.data[i]["id"] not in requested for i in idx["audio"])
+        if idx["listeningPractice"]:
+            practice_result(v, practice, gaps[v.rows[0]["session"]])
+            continue
         if idx["prompt"]:
             review(v, counts, times, history, grades, reviews)
             continue
@@ -275,11 +415,29 @@ def summarize(events):
             coverage["orphan_visits"] += 1
             continue
         window = ReadingWindow(v)
+        first = v.rows[window.start]
+        last = v.rows[min(window.end, len(v.rows) - 1)]
+        boundaries = gaps[first["session"]]
+        if bisect_right(boundaries, first["sequence"]) < bisect_right(boundaries, last["sequence"]):
+            coverage["visits_crossing_gaps"] += 1
+            run = ReadingRun()
+            # Keep the exposure opportunity, but do not treat missing help as unaided reading.
+            p = v.first("presentation")
+            tokens = v.first("familiarity").get("tokens")
+            history.observe(p, tokens, window)
+            history.token_history(tokens, first["date"])
+            modes[p["mode"]] += 1
+            counts["visits"] += 1
+            continue
+        depth = run.observe(v, window)
         start, end = window.start, window.end
         p = v.first("presentation")
         mode = p["mode"]
         modes[mode] += 1
         tokens = v.first("familiarity").get("tokens")
+        history.token_history(tokens, v.rows[start]["date"])
+        for i in window.navigation:
+            counts["navigation_" + v.data[i]["intent"]] += 1
         encounter, prior, prior_visible = history.observe(p, tokens, window)
         counts["visits"] += 1
         counts["revisits"] += int(encounter == "repeat")
@@ -296,18 +454,26 @@ def summarize(events):
             counts["missing_or_empty_snapshot"] += 1
         period = week(v.rows[start])
         audio = window.audio_label(v)
-        key = (period, mode, p["book"], length, bucket, audio, encounter, prior, prior_visible)
+        key = (period, mode, p["book"], length, bucket, audio, encounter, prior, prior_visible, depth, *grammar_features(tokens))
         targets = [weekly[period, mode], groups[key]]
         visible = window.translations
         help_at = window.help_at
         if help_at:
             positions[f'{mode}/{p["book"]}/{p["chapter"]}/{p["start"]}'] += 1
         metrics = Counter(visits=1, interrupted=int(window.interrupted))
+        if window.options:
+            metrics["options_observed"] = 1
+            metrics["options_ready"] = int(any(v.data[i]["ready"] for i in window.options))
+            metrics["gloss_available"] = int(any(v.data[i]["indices"] for i in window.options))
+        rendered = [i for i in idx["renderedGloss"] if start < i < end]
+        metrics["gloss_drawn"] = int(bool(rendered))
+        for source in {source for i in rendered for source in v.data[i]["sources"]}:
+            metrics["gloss_drawn_" + source] = 1
         durations = {}
         if help_at and not window.interrupted:
             durations["first_help"] = v.seconds(start, min(help_at))
         if p["hidden"]:
-            metrics.update(listening(v, window))
+            metrics.update(listening(v, window, durations))
         if window.completed:
             metrics["completed"] += 1
             metrics["translations"] += int(bool(visible))
@@ -342,12 +508,16 @@ def summarize(events):
                     prompts=counts["prompts"], graded=counts["graded"])
     return {
         "coverage": {**coverage, "by_mode": modes, "actions": kinds},
+        "listening_practice": practice,
+        "token_history": {"counts": history.token_counts, "seconds": describe(history.intervals)},
         "counts": counts, "known_sentence_groups": known,
         "weekly": [dict(week=w, mode=m, **g.report()) for (w, m), g in sorted(weekly.items())],
         "sentence_groups": [
             dict(week=w, mode=m, book=b, length=length, outside_known=bucket,
-                 audio=a, encounter=e, prior_other_modes=list(prior), prior_visible_sentence=shown, **g.report())
-            for (w, m, b, length, bucket, a, e, prior, shown), g in sorted(groups.items())],
+                 audio=a, encounter=e, prior_other_modes=list(prior), prior_visible_sentence=shown,
+                 preceding_sentences=depth, grammar_coverage=grammar, third_person_pronoun=pronoun,
+                 dative_order=order, **g.report())
+            for (w, m, b, length, bucket, a, e, prior, shown, depth, grammar, pronoun, order), g in sorted(groups.items())],
         "seconds": describe(times),
         "repeated_help": {k: n for k, n in positions.most_common() if n > 1},
         "grades_by_prior_presentations": grades,

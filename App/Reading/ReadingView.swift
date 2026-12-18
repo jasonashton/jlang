@@ -50,10 +50,6 @@ struct ReadingView: View {
     }
     private var isSentenceHidden: Bool { mode == .listen && revealedPosition != position }
 
-    private var glosses: [String: ReadingVocabulary] {
-        isHolding ? vocabulary : [:]
-    }
-
     private var wordMarks: [String: WordMark] {
         vocabulary.compactMapValues { WordMark(card: $0.card) }
     }
@@ -84,9 +80,11 @@ struct ReadingView: View {
                         typography: preferences.typography(for: mode),
                         highlightsUnknownWords: preferences.highlightsUnknownWords,
                         wordMarks: wordMarks,
-                        glosses: glosses,
+                        glosses: vocabulary,
                         selectedWord: selectedWord,
-                        move: move,
+                        move: { target, range in
+                            navigate(target, range, range == nil ? "previous" : "next")
+                        },
                         finish: finish,
                         openWord: openWord,
                         studyInteraction: studyInteraction,
@@ -246,6 +244,11 @@ struct ReadingView: View {
         popupFrame = nil
     }
 
+    private func navigate(_ target: ReadingPosition, _ range: Range<Int>?, _ intent: String) {
+        telemetry.log(.navigation(intent: intent, chapter: target.chapter, sentence: target.sentence))
+        move(target, range)
+    }
+
     private func setHold(_ active: Bool) {
         if active {
             studyInteraction()
@@ -368,7 +371,6 @@ struct ReadingView: View {
 
     private var chapterText: some View {
         let marks = wordMarks
-        let glosses = glosses
         let typography = preferences.typography(for: .chapter)
         return ScrollViewReader { scroll in
             ScrollView {
@@ -381,7 +383,8 @@ struct ReadingView: View {
                             typography: typography,
                             highlightsUnknownWords: preferences.highlightsUnknownWords,
                             wordMarks: marks,
-                            glosses: glosses,
+                            glosses: vocabulary,
+                            showGlosses: isHolding,
                             selectedWord: selectedWord,
                             openWord: openWord
                         )
@@ -411,7 +414,7 @@ struct ReadingView: View {
         HStack {
             Button {
                 studyInteraction()
-                move(ReadingPosition(chapter: position.chapter - 1), nil)
+                navigate(ReadingPosition(chapter: position.chapter - 1), nil, "previousChapter")
             } label: {
                 toolbarIcon("Previous chapter", systemImage: "chevron.left")
             }
@@ -420,7 +423,7 @@ struct ReadingView: View {
             if position.chapter + 1 < session.book.chapters.count {
                 Button {
                     studyInteraction()
-                    move(ReadingPosition(chapter: position.chapter + 1), position.sentence..<chapter.sentences.count)
+                    navigate(ReadingPosition(chapter: position.chapter + 1), position.sentence..<chapter.sentences.count, "nextChapter")
                 } label: {
                     toolbarIcon("Next chapter", systemImage: "chevron.right")
                 }
@@ -446,7 +449,7 @@ struct ReadingView: View {
                     List(Array(session.book.chapters.enumerated()), id: \.offset) { index, item in
                         Button {
                             if index != position.chapter {
-                                move(ReadingPosition(chapter: index), nil)
+                                navigate(ReadingPosition(chapter: index), nil, "contents")
                             }
                             showsContents = false
                         } label: {
@@ -465,7 +468,7 @@ struct ReadingView: View {
                     List(contentsMatches, id: \.self) { match in
                         let chapter = session.book.chapters[match.chapter]
                         Button {
-                            move(match, nil)
+                            navigate(match, nil, "search")
                             showsContents = false
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {

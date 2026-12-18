@@ -14,6 +14,7 @@ public final class LearningRecorder {
     @ObservationIgnored private var session = UUID()
     @ObservationIgnored private var sequence = 0
     @ObservationIgnored private var start = ProcessInfo.processInfo.systemUptime
+    @ObservationIgnored private var unreportedLoss = 0
     @ObservationIgnored private var pending: [LearningEvent] = []
     @ObservationIgnored private var writer: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
@@ -39,7 +40,19 @@ public final class LearningRecorder {
 
     public func record(_ action: LearningAction, visit: UUID? = nil) {
         guard enabled, !clearing else { return }
-        guard pending.count < 1024 else { dropped += 1; return }
+        guard pending.count < 1024 else {
+            dropped += 1
+            unreportedLoss += 1
+            return
+        }
+        if unreportedLoss > 0 && pending.count < 1023 {
+            append(.loss(count: unreportedLoss), visit: nil)
+            unreportedLoss = 0
+        }
+        append(action, visit: visit)
+    }
+
+    private func append(_ action: LearningAction, visit: UUID?) {
         sequence += 1
         pending.append(LearningEvent(session: session, sequence: sequence, date: .now,
                                      elapsed: ProcessInfo.processInfo.systemUptime - start, build: build,
@@ -64,7 +77,12 @@ public final class LearningRecorder {
                 do { try await journal.append(batch) }
                 catch {
                     do { try await journal.append(batch) }
-                    catch { dropped += batch.count }
+                    catch {
+                        for event in batch {
+                            if case .loss(let count) = event.action { unreportedLoss += count }
+                            else { dropped += 1; unreportedLoss += 1 }
+                        }
+                    }
                 }
             }
             writer = nil
@@ -97,6 +115,7 @@ public final class LearningRecorder {
         await writer?.value
         try await journal.clear()
         dropped = 0
+        unreportedLoss = 0
         session = UUID()
         sequence = 0
         start = ProcessInfo.processInfo.systemUptime

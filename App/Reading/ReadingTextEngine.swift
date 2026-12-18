@@ -119,6 +119,7 @@ struct TappableReadingText: UIViewRepresentable {
     var highlightsUnknownWords = true
     var wordMarks: [String: WordMark] = [:]
     var glosses: [String: ReadingVocabulary] = [:]
+    var showGlosses = false
     var alignedGlosses: [Int: String] = [:]
     var selectedWord: ReaderWord?
     let openWord: (ReaderWord) -> Void
@@ -202,16 +203,39 @@ struct TappableReadingText: UIViewRepresentable {
 
         let layout = view.layoutManager as? ReaderLayoutManager
         layout?.selectWord(selectedWord?.textViewID == view.id ? selectedWord?.range : nil)
-        if textChanged || coordinator.glosses != glosses || coordinator.alignedGlosses != alignedGlosses {
+        let telemetry = library.telemetry
+        let recorder = telemetry.recorder
+        let visit = telemetry.reading
+        if textChanged || coordinator.glosses != glosses || coordinator.alignedGlosses != alignedGlosses
+            || coordinator.showGlosses != showGlosses || coordinator.visit != visit || coordinator.highlights != highlightsUnknownWords {
             coordinator.alignedGlosses = alignedGlosses
             coordinator.glosses = glosses
-            layout?.showGlosses(glosses.isEmpty ? [] : previewGlosses())
+            coordinator.showGlosses = showGlosses
+            coordinator.visit = visit
+            coordinator.highlights = highlightsUnknownWords
+            let tracking = visit != nil && recorder.enabled && !recorder.clearing
+            let options = showGlosses || tracking ? previewGlosses() : []
+            let start = sentences.startIndex
+            if tracking {
+                let ready = coordinator.words.allSatisfy { glosses[$0.key] != nil }
+                let snapshot = GlossOptions(start: start, ready: ready, indices: options.map(\.index),
+                                            sources: options.map(\.source), highlights: highlightsUnknownWords, visit: visit)
+                if coordinator.options != snapshot {
+                    coordinator.options = snapshot
+                    recorder.record(.helpOptions(start: start, ready: ready, indices: snapshot.indices,
+                                                 sources: snapshot.sources, highlights: highlightsUnknownWords), visit: visit)
+                }
+            }
+            layout?.showGlosses(showGlosses ? options : []) { drawn in
+                guard tracking, let visit, recorder.enabled, telemetry.reading == visit else { return }
+                recorder.record(.renderedGloss(start: start, indices: drawn.map(\.index),
+                                                sources: drawn.map(\.source)), visit: visit)
+            }
         }
     }
 
     private func previewGlosses() -> [ReaderLayoutManager.Gloss] {
         var replacements: [ReaderLayoutManager.Gloss] = []
-        var indices: [Int] = []
         var tokenOffset = 0
         var sentenceOffset = 0
         let singleSentenceAlignment = sentences.count == 1 ? alignedGlosses : [:]
@@ -226,18 +250,17 @@ struct TappableReadingText: UIViewRepresentable {
                 let range = words[index]
                 let form = String(sentence[range])
                 guard let vocabulary = glosses[WordForms.key(for: form)] else { continue }
-                if let gloss = vocabulary.wordGloss(in: sentence, words: words, at: index,
+                if let gloss = vocabulary.resolvedGloss(in: sentence, words: words, at: index,
                                                     alignedGloss: singleSentenceAlignment[index]) {
                     var location = NSRange(range, in: sentence)
                     location.location += sentenceOffset
-                    indices.append(tokenOffset + index)
-                    replacements.append(.init(characters: location, text: gloss))
+                    replacements.append(.init(characters: location, text: gloss.text,
+                                              index: tokenOffset + index, source: gloss.source))
                 }
             }
             tokenOffset += words.count
             sentenceOffset += sentence.utf16.count
         }
-        if !indices.isEmpty { library.telemetry.log(.gloss(indices: indices)) }
         return replacements
     }
 
@@ -256,7 +279,20 @@ struct TappableReadingText: UIViewRepresentable {
         let typography: ReaderTypography
     }
 
+    struct GlossOptions: Equatable {
+        let start: Int
+        let ready: Bool
+        let indices: [Int]
+        let sources: [String]
+        let highlights: Bool
+        let visit: UUID?
+    }
+
     final class Coordinator {
+        var options: GlossOptions?
+        var showGlosses = false
+        var highlights: Bool?
+        var visit: UUID?
         struct WordRun {
             let key: String
             let range: NSRange
@@ -364,12 +400,18 @@ private final class ReaderLayoutManager: NSLayoutManager {
     struct Gloss {
         let characters: NSRange
         let text: String
+        let index: Int
+        let source: String
     }
 
+    private var drawn = Set<Int>()
+    private var onDraw: (([Gloss]) -> Void)?
     private var glosses: [Gloss] = []
     private var selectedWord: NSRange?
 
-    func showGlosses(_ glosses: [Gloss]) {
+    func showGlosses(_ glosses: [Gloss], onDraw: @escaping ([Gloss]) -> Void) {
+        self.onDraw = onDraw
+        drawn.removeAll()
         guard !self.glosses.isEmpty || !glosses.isEmpty else { return }
         self.glosses = glosses
         let length = textStorage?.length ?? 0
@@ -413,6 +455,7 @@ private final class ReaderLayoutManager: NSLayoutManager {
         }
 
         // The Polish glyphs still determine wrapping, word hit areas, and the height of the reader.
+        var newlyDrawn: [Gloss] = []
         var nextGlyph = range.location
         for gloss in glosses where NSMaxRange(gloss.characters) <= storage.length {
             let glyphs = glyphRange(forCharacterRange: gloss.characters, actualCharacterRange: nil)
@@ -434,8 +477,10 @@ private final class ReaderLayoutManager: NSLayoutManager {
                 drawing.text.draw(at: drawing.rect.origin)
             }
             context.restoreGState()
+            if drawn.insert(gloss.index).inserted { newlyDrawn.append(gloss) }
             nextGlyph = NSMaxRange(glyphs)
         }
+        if !newlyDrawn.isEmpty { onDraw?(newlyDrawn) }
         if nextGlyph < NSMaxRange(range) {
             super.drawGlyphs(forGlyphRange: NSRange(location: nextGlyph, length: NSMaxRange(range) - nextGlyph), at: origin)
         }
